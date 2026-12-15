@@ -1,0 +1,41 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 28,
+  "spacing": 8,
+  "modules-left": ["sway/workspaces", "custom/scar"],
+  "modules-right": ["network", "cpu", "memory", "battery", "clock"],
+  "sway/workspaces": {
+    "disable-scroll": true,
+    "all-outputs": true
+  },
+  "custom/scar": {
+    "exec": "/usr/local/bin/scar-statusbar",
+    "return-type": "json",
+    "interval": 2,
+    "on-click": "/usr/local/bin/scar-toggle-mode"
+  },
+  "network": {
+    "format-wifi": "WiFi: {essid} ({signalStrength}%)",
+    "format-ethernet": "Eth: {ipaddr}",
+    "format-disconnected": "Net: offline",
+    "on-click": "foot -T 'Wi-Fi (nmtui)' nmtui"
+  },
+  "cpu": {
+    "format": "CPU {usage}%",
+    "interval": 2
+  },
+  "memory": {
+    "format": "Mem {used:0.2f}G/{total:0.2f}G"
+  },
+  "battery": {
+    "format": "Bat {capacity}%",
+    "states": {
+      "warning": 25,
+      "critical": 12
+    }
+  },
+  "clock": {
+    "format": "{:%H:%M:%S}"
+  }
+}

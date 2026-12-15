@@ -274,6 +274,15 @@ fn send_init_ipc(cmd: &str) -> Result<String, String> {
     }
 }
 
+fn extract_json_str<'a>(json: &'a str, key: &str) -> &'a str {
+    let needle = format!("\"{key}\":\"");
+    let Some(start) = json.find(&needle) else {
+        return "unknown";
+    };
+    let rest = &json[start + needle.len()..];
+    rest.split('"').next().unwrap_or("unknown")
+}
+
 fn cmd_status(json: bool) -> i32 {
     let state = read_trimmed("/sys/kernel/sched_ext/state").unwrap_or_else(|| "unavailable".into());
     let ops = read_trimmed("/sys/kernel/sched_ext/root/ops").unwrap_or_else(|| "none".into());
@@ -281,47 +290,85 @@ fn cmd_status(json: bool) -> i32 {
         read_trimmed("/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze").unwrap_or_else(|| "0".into());
     let init_sock = Path::new(SCAR_INIT_SOCK).exists();
 
-    let cfg = read_cfg();
-    let (mode_str, si_ms, sd_ms, sb_ms) = match &cfg {
-        Ok(c) => (
-            mode_name(c.mode),
-            c.slice_interactive_ns / 1_000_000,
-            c.slice_devbuild_ns / 1_000_000,
-            c.slice_background_ns / 1_000_000,
-        ),
-        Err(_) => ("unloaded", 0, 0, 0),
-    };
+    if let Ok(c) = read_cfg() {
+        let mode_str = mode_name(c.mode);
+        let si_ms = c.slice_interactive_ns / 1_000_000;
+        let sd_ms = c.slice_devbuild_ns / 1_000_000;
+        let sb_ms = c.slice_background_ns / 1_000_000;
+
+        if json {
+            println!(
+                "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"{mode_str}\",\"bg_frozen\":{},\"init_sock\":{},\"slices_ms\":[{si_ms},{sd_ms},{sb_ms}]}}",
+                bg_frozen == "1",
+                init_sock
+            );
+        } else {
+            println!("sched_ext.state   : {state}");
+            println!("sched_ext.ops     : {ops}");
+            println!("scar.mode         : {mode_str}");
+            println!("scar.slices_ms    : interactive={si_ms} devbuild={sd_ms} background={sb_ms}");
+            println!(
+                "bgbrowser.freeze  : {}",
+                if bg_frozen == "1" {
+                    "1 (frozen)"
+                } else {
+                    "0 (active)"
+                }
+            );
+            println!(
+                "scar-init.sock    : {}",
+                if init_sock { "connected" } else { "missing" }
+            );
+        }
+        return if state == "enabled" && ops == "scar" {
+            0
+        } else {
+            1
+        };
+    }
+
+    // Fallback over /run/scar-init.sock for unprivileged dev user
+    if let Ok(reply) = send_init_ipc("SCHED_STATUS") {
+        let payload = reply.strip_prefix("OK ").unwrap_or("{}").trim();
+        let mode_str = extract_json_str(payload, "mode");
+        if json {
+            println!("{payload}");
+        } else {
+            println!("sched_ext.state   : {state}");
+            println!("sched_ext.ops     : {ops}");
+            println!("scar.mode         : {mode_str}");
+            println!(
+                "bgbrowser.freeze  : {}",
+                if bg_frozen == "1" {
+                    "1 (frozen)"
+                } else {
+                    "0 (active)"
+                }
+            );
+            println!("scar-init.sock    : connected (ipc)");
+        }
+        return if state == "enabled" && ops == "scar" && mode_str != "unloaded" {
+            0
+        } else {
+            1
+        };
+    }
 
     if json {
         println!(
-            "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"{mode_str}\",\"bg_frozen\":{},\"init_sock\":{},\"slices_ms\":[{si_ms},{sd_ms},{sb_ms}]}}",
-            bg_frozen == "1",
-            init_sock
+            "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"unloaded\",\"bg_frozen\":{},\"init_sock\":{init_sock},\"slices_ms\":[0,0,0]}}",
+            bg_frozen == "1"
         );
     } else {
         println!("sched_ext.state   : {state}");
         println!("sched_ext.ops     : {ops}");
-        println!("scar.mode         : {mode_str}");
-        println!("scar.slices_ms    : interactive={si_ms} devbuild={sd_ms} background={sb_ms}");
-        println!(
-            "bgbrowser.freeze  : {}",
-            if bg_frozen == "1" {
-                "1 (frozen)"
-            } else {
-                "0 (active)"
-            }
-        );
+        println!("scar.mode         : unloaded");
         println!(
             "scar-init.sock    : {}",
             if init_sock { "connected" } else { "missing" }
         );
     }
-
-    if state == "enabled" && ops == "scar" && cfg.is_ok() {
-        0
-    } else {
-        1
-    }
+    1
 }
 
 fn cmd_mode(target_mode: &str) -> i32 {
@@ -333,26 +380,37 @@ fn cmd_mode(target_mode: &str) -> i32 {
         }
     };
 
-    if let Err(e) = write_cfg(&cfg) {
-        eprintln!("[scar-ctl] ERROR: {e}");
-        return 1;
-    }
-
-    let ipc_cmd = if target_mode == "build-max" {
-        "FREEZE_BG"
-    } else {
-        "UNFREEZE_BG"
-    };
-    match send_init_ipc(ipc_cmd) {
-        Ok(reply) => println!("[scar-ctl] mode={target_mode} ({reply})"),
-        Err(e) => {
-            eprintln!(
-                "[scar-ctl] WARN: mode={target_mode} updated in BPF, but IPC {ipc_cmd} failed: {e}"
-            );
-            return 1;
+    if write_cfg(&cfg).is_ok() {
+        let ipc_cmd = if target_mode == "build-max" {
+            "FREEZE_BG"
+        } else {
+            "UNFREEZE_BG"
+        };
+        match send_init_ipc(ipc_cmd) {
+            Ok(reply) => {
+                println!("[scar-ctl] mode={target_mode} ({reply})");
+                return 0;
+            }
+            Err(e) => {
+                eprintln!(
+                    "[scar-ctl] WARN: mode={target_mode} updated in BPF, but IPC {ipc_cmd} failed: {e}"
+                );
+                return 1;
+            }
         }
     }
-    0
+
+    // Fallback via scar-init allowlisted SET_MODE IPC (for unprivileged dev user)
+    match send_init_ipc(&format!("SET_MODE {target_mode}")) {
+        Ok(reply) => {
+            println!("[scar-ctl] {reply}");
+            0
+        }
+        Err(e) => {
+            eprintln!("[scar-ctl] ERROR: {e}");
+            1
+        }
+    }
 }
 
 fn cmd_stats() -> i32 {
@@ -371,10 +429,21 @@ fn cmd_stats() -> i32 {
             println!("exec_tag_inter    : {}", st.exec_tagged_interactive);
             0
         }
-        Err(e) => {
-            eprintln!("[scar-ctl] ERROR: {e}");
-            1
-        }
+        Err(direct_err) => match send_init_ipc("SCHED_STATS") {
+            Ok(reply) => {
+                let payload = reply.strip_prefix("OK ").unwrap_or("");
+                for tok in payload.split_whitespace() {
+                    if let Some((k, v)) = tok.split_once('=') {
+                        println!("{k:<18}: {v}");
+                    }
+                }
+                0
+            }
+            Err(_) => {
+                eprintln!("[scar-ctl] ERROR: {direct_err}");
+                1
+            }
+        },
     }
 }
 

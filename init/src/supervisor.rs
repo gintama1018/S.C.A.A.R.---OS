@@ -36,14 +36,65 @@ impl Supervisor {
         } else {
             "/usr/sbin/agetty"
         };
+        let udevd_bin = if Path::new("/lib/systemd/systemd-udevd").exists() {
+            "/lib/systemd/systemd-udevd"
+        } else {
+            "/usr/lib/systemd/systemd-udevd"
+        };
+        let nm_bin = if Path::new("/usr/sbin/NetworkManager").exists() {
+            "/usr/sbin/NetworkManager"
+        } else {
+            "/sbin/NetworkManager"
+        };
+        let seatd_bin = if Path::new("/usr/sbin/seatd").exists() {
+            "/usr/sbin/seatd"
+        } else {
+            "/usr/bin/seatd"
+        };
+        let tty1_user = if std::fs::read_to_string("/etc/passwd")
+            .map(|p| p.lines().any(|l| l.starts_with("dev:")))
+            .unwrap_or(false)
+        {
+            "dev"
+        } else {
+            "root"
+        };
 
         let specs = [
+            ServiceSpec {
+                name: "udevd",
+                program: udevd_bin,
+                args: &[],
+                cgroup_slice: "system.slice",
+                condition_dev: Some(udevd_bin),
+            },
             ServiceSpec {
                 name: "scx_scar",
                 program: "/sbin/scx_scar",
                 args: &[],
                 cgroup_slice: "system.slice",
                 condition_dev: Some("/sbin/scx_scar"),
+            },
+            ServiceSpec {
+                name: "dbus",
+                program: "/usr/bin/dbus-daemon",
+                args: &["--system", "--nofork", "--nopidfile"],
+                cgroup_slice: "system.slice",
+                condition_dev: Some("/usr/bin/dbus-daemon"),
+            },
+            ServiceSpec {
+                name: "seatd",
+                program: seatd_bin,
+                args: &["-g", "seat"],
+                cgroup_slice: "system.slice",
+                condition_dev: Some(seatd_bin),
+            },
+            ServiceSpec {
+                name: "NetworkManager",
+                program: nm_bin,
+                args: &["--no-daemon"],
+                cgroup_slice: "system.slice",
+                condition_dev: Some(nm_bin),
             },
             ServiceSpec {
                 name: "getty-ttyS0",
@@ -63,7 +114,14 @@ impl Supervisor {
             ServiceSpec {
                 name: "getty-tty1",
                 program: agetty_bin,
-                args: &["--autologin", "root", "--noclear", "tty1", "38400", "linux"],
+                args: &[
+                    "--autologin",
+                    tty1_user,
+                    "--noclear",
+                    "tty1",
+                    "38400",
+                    "linux",
+                ],
                 cgroup_slice: "interactive.slice",
                 condition_dev: Some("/dev/tty1"),
             },

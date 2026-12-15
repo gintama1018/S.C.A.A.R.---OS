@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+status_json="$(scar-ctl status --json 2>/dev/null || true)"
+cur_mode="$(printf '%s' "$status_json" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
+
+if [ "$cur_mode" = "build-max" ]; then
+  exec scar-ctl mode auto
+else
+  exec scar-ctl mode build-max
+fi

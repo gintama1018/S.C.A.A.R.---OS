@@ -17,10 +17,15 @@ pub enum ControlCommand {
     FreezeBg,
     UnfreezeBg,
     SyncTiers,
+    SchedStatus,
+    SchedStats,
+    SetMode(String),
 }
 
 pub fn parse_command(raw: &str) -> Option<ControlCommand> {
-    match raw.trim().to_ascii_uppercase().as_str() {
+    let trimmed = raw.trim();
+    let upper = trimmed.to_ascii_uppercase();
+    match upper.as_str() {
         "POWEROFF" => Some(ControlCommand::Poweroff),
         "REBOOT" => Some(ControlCommand::Reboot),
         "HALT" => Some(ControlCommand::Halt),
@@ -28,8 +33,32 @@ pub fn parse_command(raw: &str) -> Option<ControlCommand> {
         "FREEZE_BG" => Some(ControlCommand::FreezeBg),
         "UNFREEZE_BG" => Some(ControlCommand::UnfreezeBg),
         "SYNC_TIERS" => Some(ControlCommand::SyncTiers),
-        _ => None,
+        "SCHED_STATUS" => Some(ControlCommand::SchedStatus),
+        "SCHED_STATS" => Some(ControlCommand::SchedStats),
+        _ => {
+            if let Some(arg) = upper.strip_prefix("SET_MODE ") {
+                let mode = arg.trim().to_ascii_lowercase();
+                if matches!(mode.as_str(), "auto" | "build-max" | "battery") {
+                    return Some(ControlCommand::SetMode(mode));
+                }
+            }
+            None
+        }
     }
+}
+
+fn lookup_group_gid(group_name: &str) -> Option<u32> {
+    let contents = fs::read_to_string("/etc/group").ok()?;
+    for line in contents.lines() {
+        let mut parts = line.split(':');
+        let name = parts.next()?;
+        let _pw = parts.next();
+        let gid_str = parts.next()?;
+        if name == group_name {
+            return gid_str.parse::<u32>().ok();
+        }
+    }
+    None
 }
 
 pub fn bind_control_socket() -> Option<UnixListener> {
@@ -47,9 +76,19 @@ pub fn bind_control_socket() -> Option<UnixListener> {
     if let Err(e) = listener.set_nonblocking(true) {
         eprintln!("[scar-init] WARN: set_nonblocking on control socket: {e}");
     }
-    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+
+    if let Some(gid) = lookup_group_gid("scar") {
+        let cpath = std::ffi::CString::new(CONTROL_SOCK_PATH).expect("valid CString sock path");
+        unsafe {
+            libc::chown(cpath.as_ptr(), 0, gid);
+        }
+        if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o660)) {
+            eprintln!("[scar-init] WARN: chmod 0660 {CONTROL_SOCK_PATH}: {e}");
+        }
+    } else if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
         eprintln!("[scar-init] WARN: chmod 0600 {CONTROL_SOCK_PATH}: {e}");
     }
+
     println!("[scar-init] Control socket listening on {CONTROL_SOCK_PATH}");
     Some(listener)
 }
@@ -98,6 +137,33 @@ pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<Con
                 }
             }
             Some(ControlCommand::SyncTiers)
+        }
+        Some(ControlCommand::SchedStatus) => {
+            let json = bpf::read_status_json();
+            let _ = writeln!(stream, "OK {json}");
+            Some(ControlCommand::SchedStatus)
+        }
+        Some(ControlCommand::SchedStats) => {
+            match bpf::read_stats_kv() {
+                Ok(kv) => {
+                    let _ = writeln!(stream, "OK {kv}");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::SchedStats)
+        }
+        Some(ControlCommand::SetMode(mode)) => {
+            match bpf::set_mode(&mode) {
+                Ok(msg) => {
+                    let _ = writeln!(stream, "OK {msg}");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::SetMode(mode))
         }
         Some(cmd @ (ControlCommand::Poweroff | ControlCommand::Reboot | ControlCommand::Halt)) => {
             let _ = writeln!(stream, "OK");
@@ -160,6 +226,19 @@ mod tests {
             Some(ControlCommand::UnfreezeBg)
         );
         assert_eq!(parse_command("SYNC_TIERS"), Some(ControlCommand::SyncTiers));
+        assert_eq!(
+            parse_command("SCHED_STATUS"),
+            Some(ControlCommand::SchedStatus)
+        );
+        assert_eq!(
+            parse_command("SCHED_STATS"),
+            Some(ControlCommand::SchedStats)
+        );
+        assert_eq!(
+            parse_command("set_mode build-max"),
+            Some(ControlCommand::SetMode("build-max".into()))
+        );
+        assert_eq!(parse_command("set_mode invalid"), None);
         assert_eq!(parse_command("EXEC /bin/sh"), None);
     }
 }

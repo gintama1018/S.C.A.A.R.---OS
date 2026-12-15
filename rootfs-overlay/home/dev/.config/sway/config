@@ -1,0 +1,49 @@
+# S.C.A.A.R. OS Phase 3 Sway Compositor Config
+set $mod Mod4
+set $term foot
+
+output * bg #0f1419 solid_color
+
+font pango:DejaVu Sans Mono 10
+default_border pixel 2
+gaps inner 6
+gaps outer 2
+
+client.focused          #58a6ff #161b22 #e6edf3 #58a6ff   #58a6ff
+client.unfocused        #30363d #0f1419 #8b949e #30363d   #30363d
+
+input type:touchpad {
+    tap enabled
+    natural_scroll enabled
+    dwt enabled
+}
+
+# Core Developer Keybinds
+bindsym $mod+Return exec $term
+bindsym $mod+Shift+d exec /usr/local/bin/scar-toggle-mode
+bindsym $mod+n exec $term -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
+bindsym $mod+Shift+q kill
+bindsym $mod+Shift+r reload
+bindsym $mod+Shift+e exit
+
+# Focus & Workspace Navigation
+bindsym $mod+Left focus left
+bindsym $mod+Down focus down
+bindsym $mod+Up focus up
+bindsym $mod+Right focus right
+bindsym $mod+1 workspace number 1
+bindsym $mod+2 workspace number 2
+bindsym $mod+3 workspace number 3
+bindsym $mod+4 workspace number 4
+bindsym $mod+Shift+1 move container to workspace number 1
+bindsym $mod+Shift+2 move container to workspace number 2
+bindsym $mod+Shift+3 move container to workspace number 3
+bindsym $mod+Shift+4 move container to workspace number 4
+
+floating_modifier $mod normal
+
+bar {
+    swaybar_command waybar
+}
+
+exec $term

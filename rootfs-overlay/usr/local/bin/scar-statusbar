@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+
+status_json="$(scar-ctl status --json 2>/dev/null || echo '{"state":"unknown","ops":"none","mode":"unknown"}')"
+mode="$(printf '%s' "$status_json" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
+ops="$(printf '%s' "$status_json" | sed -n 's/.*"ops":"\([^"]*\)".*/\1/p')"
+[ -n "$mode" ] || mode="unknown"
+[ -n "$ops" ] || ops="none"
+
+ram_mib="$(awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {printf "%d/%d MiB", (t-a)/1024, t/1024}' /proc/meminfo 2>/dev/null || echo "? MiB")"
+
+zram_info="off"
+if [ -r /sys/block/zram0/mm_stat ]; then
+  zram_info="$(awk '{orig=$1; comp=$2; if (comp>0) printf "%.1fM (%.1fx)", orig/1048576, orig/comp; else print "0M"}' /sys/block/zram0/mm_stat 2>/dev/null || echo "on")"
+fi
+
+stats_out="$(scar-ctl stats 2>/dev/null || true)"
+dispatches="$(printf '%s\n' "$stats_out" | awk -F: '/dispatch_total/ {gsub(/ /, "", $2); print $2}')"
+kicks="$(printf '%s\n' "$stats_out" | awk -F: '/preempt_kicks/ {gsub(/ /, "", $2); print $2}')"
+[ -n "$dispatches" ] || dispatches="0"
+[ -n "$kicks" ] || kicks="0"
+
+text="SCAR[${ops}:${mode}] | RAM ${ram_mib} | zram ${zram_info} | disp ${dispatches} (kicks ${kicks})"
+tooltip="S.C.A.A.R. OS sched_ext telemetry (Mod+Shift+D or click to toggle Build-Max)"
+
+printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' "$text" "$tooltip" "$mode"

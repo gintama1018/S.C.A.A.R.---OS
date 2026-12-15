@@ -74,10 +74,24 @@ echo "[scar-rootfs] Bootstrapping minimal Debian ($DEBIAN_SUITE, --variant=minba
 debootstrap \
   --variant=minbase \
   --arch=amd64 \
-  --exclude=systemd,systemd-sysv,udev \
+  --exclude=systemd,systemd-sysv \
   "$DEBIAN_SUITE" \
   "$ROOTFS_DIR" \
   "$DEBIAN_MIRROR"
+
+# Enable non-free-firmware for Intel/Realtek/Atheros/AMD hardware drivers
+cat > "$ROOTFS_DIR/etc/apt/sources.list" <<EOF
+deb ${DEBIAN_MIRROR} ${DEBIAN_SUITE} main contrib non-free-firmware
+deb ${DEBIAN_MIRROR} ${DEBIAN_SUITE}-updates main contrib non-free-firmware
+EOF
+
+# Strictly forbid apt from ever pulling systemd / systemd-sysv / libpam-systemd
+mkdir -p "$ROOTFS_DIR/etc/apt/preferences.d"
+cat > "$ROOTFS_DIR/etc/apt/preferences.d/00-no-systemd" <<'EOF'
+Package: systemd systemd-sysv libpam-systemd
+Pin: release *
+Pin-Priority: -1
+EOF
 
 # Prevent dpkg from writing docs/manpages/info during package installs
 mkdir -p "$ROOTFS_DIR/etc/dpkg/dpkg.cfg.d"
@@ -102,7 +116,7 @@ mount --bind /sys "$ROOTFS_DIR/sys"
 mount --bind /dev "$ROOTFS_DIR/dev"
 mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
 
-echo "[scar-rootfs] Installing core Phase 1 packages (no-install-recommends)..."
+echo "[scar-rootfs] Installing Phase 3 core, Mesa/Vulkan, firmware, Wi-Fi, and Wayland packages..."
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   nftables \
@@ -110,7 +124,47 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   procps \
   util-linux \
   kmod \
-  iproute2
+  iproute2 \
+  udev \
+  dbus \
+  sudo \
+  libgl1-mesa-dri \
+  libegl-mesa0 \
+  libgbm1 \
+  libgles2 \
+  mesa-vulkan-drivers \
+  mesa-va-drivers \
+  libdrm2 \
+  network-manager \
+  wpasupplicant \
+  wireless-tools \
+  iw \
+  rfkill \
+  firmware-iwlwifi \
+  firmware-realtek \
+  firmware-atheros \
+  firmware-amd-graphics \
+  seatd \
+  sway \
+  waybar \
+  foot \
+  fonts-dejavu-core \
+  alsa-utils
+
+echo "[scar-rootfs] Creating unprivileged dev user and hardware groups..."
+chroot "$ROOTFS_DIR" /bin/sh -c '
+  for g in scar seat video render input audio netdev sudo; do
+    groupadd -f "$g"
+  done
+  if ! id dev >/dev/null 2>&1; then
+    useradd -m -u 1000 -s /bin/bash -G scar,seat,video,render,input,audio,netdev,sudo dev
+  fi
+  echo "dev:scar" | chpasswd
+'
+mkdir -p "$ROOTFS_DIR/etc/sudoers.d"
+printf 'dev ALL=(ALL) NOPASSWD: ALL\n' > "$ROOTFS_DIR/etc/sudoers.d/dev-nopasswd"
+chown 0:0 "$ROOTFS_DIR/etc/sudoers.d/dev-nopasswd"
+chmod 0440 "$ROOTFS_DIR/etc/sudoers.d/dev-nopasswd"
 
 # Strictly enforce: systemd must NOT be installed as PID 1
 if [ -e "$ROOTFS_DIR/lib/systemd/systemd" ] || [ -e "$ROOTFS_DIR/usr/lib/systemd/systemd" ]; then
@@ -160,6 +214,13 @@ chown 0:0 "$ROOTFS_DIR/etc/resolv.conf"
 chown 0:0 "$ROOTFS_DIR/etc/motd"
 chmod 0644 "$ROOTFS_DIR/etc/motd"
 
+if [ -d "$ROOTFS_DIR/home/dev" ]; then
+  chown -R 1000:1000 "$ROOTFS_DIR/home/dev"
+fi
+if [ -d "$ROOTFS_DIR/usr/local/bin" ]; then
+  chmod 0755 "$ROOTFS_DIR/usr/local/bin"/* 2>/dev/null || true
+fi
+
 # Mountpoints used during switch_root from initramfs
 mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/overlay"
 mkdir -p "$ROOTFS_DIR/proc" "$ROOTFS_DIR/sys" "$ROOTFS_DIR/dev" "$ROOTFS_DIR/run" "$ROOTFS_DIR/tmp"
@@ -172,15 +233,21 @@ rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
-# Verify PID 1, sched_ext binaries, and network protocol invariants before packing SquashFS
+# Verify PID 1, sched_ext, Wayland/Mesa, and network protocol invariants before packing SquashFS
 test -x "$ROOTFS_DIR/sbin/scar-init"
 test -x "$ROOTFS_DIR/sbin/scx_scar"
 test -x "$ROOTFS_DIR/usr/bin/scar-ctl"
+test -x "$ROOTFS_DIR/usr/bin/sway"
+test -x "$ROOTFS_DIR/usr/bin/waybar"
+test -x "$ROOTFS_DIR/usr/bin/foot"
+test -x "$ROOTFS_DIR/usr/sbin/seatd" || test -x "$ROOTFS_DIR/usr/bin/seatd"
+test -x "$ROOTFS_DIR/usr/sbin/NetworkManager"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"
 test -s "$ROOTFS_DIR/etc/protocols"
 grep -qE '^ipv6-icmp[[:space:]]+58' "$ROOTFS_DIR/etc/protocols"
+grep -q '^dev:' "$ROOTFS_DIR/etc/passwd"
 
 OUT_SQUASHFS="$OUT_DIR/rootfs.squashfs"
 echo "[scar-rootfs] Packing $OUT_SQUASHFS (zstd)..."

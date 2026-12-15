@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 2 ISO."""
+"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 3 ISO."""
 
 import argparse
 import os
@@ -115,6 +115,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
         "-smp", "2",
         "-cdrom", iso_path,
         "-boot", "d",
+        "-vga", "virtio",
         "-net", "none",
         "-display", "none",
         "-monitor", "none",
@@ -165,7 +166,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             proc,
             [
                 r"Linux version .*?-gintama",
-                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 2\)",
+                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 3\)",
                 r"sched_ext: scar \(enabled\)",
                 r"scar-os:.*#",
             ],
@@ -191,11 +192,16 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("scar-ctl mode build-max && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"1\" && scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: build-max' && printf 'CTL_%s\\n' BUILDMAX_OK", [r"^CTL_BUILDMAX_OK$", r"scar-os:.*#"]),
             ("scar-ctl mode battery && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"0\" && scar-ctl mode auto && scar-ctl stats | grep -q 'dispatch_total' && printf 'CTL_%s\\n' MODES_OK", [r"^CTL_MODES_OK$", r"scar-os:.*#"]),
             ("grep -q 'tty0' /proc/consoles && grep -q 'ttyS0' /proc/consoles && ps -eo tty= | grep -qE '^tty1[[:space:]]*$' && printf 'TTY_%s\\n' DUAL_OK", [r"^TTY_DUAL_OK$", r"scar-os:.*#"]),
+            ("id -u dev | grep -qx '1000' && test -S /run/dbus/system_bus_socket && test -S /run/seatd.sock && test -e /dev/dri/card0 && printf 'P3_ENV_%s\\n' OK", [r"^P3_ENV_OK$", r"scar-os:.*#"]),
+            ("pgrep -x systemd-udevd >/dev/null && pgrep -x NetworkManager >/dev/null && printf 'P3_SVC_%s\\n' OK", [r"^P3_SVC_OK$", r"scar-os:.*#"]),
+            ("su -s /bin/sh dev -c 'scar-ctl status --json' | grep -q '\"ops\":\"scar\"' && /usr/local/bin/scar-statusbar | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK", [r"^P3_BAR_OK$", r"scar-os:.*#"]),
+            ("ls /usr/lib/x86_64-linux-gnu/dri/*_dri.so >/dev/null && ls /lib/firmware/iwlwifi-* >/dev/null && printf 'P3_DRV_%s\\n' OK", [r"^P3_DRV_OK$", r"scar-os:.*#"]),
+            ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; pgrep -x sway >/dev/null && printf 'WAYLAND_%s\\n' OK", [r"^WAYLAND_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
             os.write(master_fd, (shell_cmd + "\n").encode("utf-8"))
-            read_until_patterns(master_fd, proc, patterns, 10.0)
+            read_until_patterns(master_fd, proc, patterns, 15.0)
             drain_pty(master_fd, 0.1)
 
         os.write(master_fd, b"/sbin/poweroff\n")
@@ -225,7 +231,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", help="Path to scar-os-amd64.iso")
     parser.add_argument("--kvm-timeout", type=float, default=15.0, help="Max seconds with KVM")
-    parser.add_argument("--tcg-timeout", type=float, default=60.0, help="Max seconds under software TCG")
+    parser.add_argument("--tcg-timeout", type=float, default=90.0, help="Max seconds under software TCG")
     args = parser.parse_args()
 
     if not os.path.isfile(args.iso):

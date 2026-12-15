@@ -13,4 +13,4 @@ if ! command -v python3 >/dev/null 2>&1; then
   exit 1
 fi
 
-python3 "$ROOT_DIR/scripts/qemu_smoke.py" "$ISO_PATH" --kvm-timeout 15 --tcg-timeout 60
+python3 "$ROOT_DIR/scripts/qemu_smoke.py" "$ISO_PATH" --kvm-timeout 20 --tcg-timeout 90

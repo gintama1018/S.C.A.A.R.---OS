@@ -92,6 +92,46 @@ fn execute_shutdown(sup: &mut Supervisor, action: ShutdownAction) -> ! {
     }
 }
 
+fn setup_dev_runtime_dir() {
+    let dir = "/run/user/1000";
+    if fs::create_dir_all(dir).is_ok() {
+        let cdir = CString::new(dir).expect("valid CString runtime dir");
+        unsafe {
+            libc::chown(cdir.as_ptr(), 1000, 1000);
+            libc::chmod(cdir.as_ptr(), 0o700);
+        }
+    }
+}
+
+fn wait_for_path(path: &str, timeout_ms: u64) {
+    if !Path::new(path).exists() {
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        while Instant::now() < deadline && !Path::new(path).exists() {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+fn trigger_udev_coldplug() {
+    let udevadm = if Path::new("/bin/udevadm").exists() {
+        "/bin/udevadm"
+    } else if Path::new("/usr/bin/udevadm").exists() {
+        "/usr/bin/udevadm"
+    } else {
+        return;
+    };
+    wait_for_path("/run/udev/control", 500);
+    let _ = std::process::Command::new(udevadm)
+        .args(["trigger", "--type=subsystems", "--action=add"])
+        .status();
+    let _ = std::process::Command::new(udevadm)
+        .args(["trigger", "--type=devices", "--action=add"])
+        .status();
+    let _ = std::process::Command::new(udevadm)
+        .args(["settle", "--timeout=3"])
+        .status();
+}
+
 fn emit_banner_dual(banner: &str) {
     print!("{banner}");
     if Path::new("/dev/tty1").exists() {
@@ -134,6 +174,10 @@ fn run_pid1() -> ! {
 
     mounts::mount_early_filesystems();
     let _ = fs::create_dir_all("/sys/fs/bpf/scar");
+    let _ = fs::create_dir_all("/run/dbus");
+    let _ = fs::create_dir_all("/run/udev");
+    let _ = fs::create_dir_all("/run/NetworkManager");
+    setup_dev_runtime_dir();
     sysctl::apply_sysctl_dir("/etc/sysctl.d");
     zram::setup_zram();
     cgroups::setup_cgroups();
@@ -143,9 +187,20 @@ fn run_pid1() -> ! {
     let sigfd = setup_signalfd();
     let listener = ipc::bind_control_socket();
     let mut sup = Supervisor::new();
-    sup.spawn_named("scx_scar");
 
+    // Start udevd early so hardware modules (GPU, Wi-Fi, input) & /run/udev populate
+    sup.spawn_named("udevd");
+    trigger_udev_coldplug();
+
+    sup.spawn_named("scx_scar");
     let mut tiers_synced = wait_for_scx_ready();
+
+    sup.spawn_named("dbus");
+    wait_for_path("/run/dbus/system_bus_socket", 1500);
+    sup.spawn_named("seatd");
+    wait_for_path("/run/seatd.sock", 1000);
+    sup.spawn_named("NetworkManager");
+
     let scx_state = fs::read_to_string("/sys/kernel/sched_ext/state")
         .unwrap_or_else(|_| "disabled".into())
         .trim()
@@ -166,7 +221,7 @@ fn run_pid1() -> ! {
 
     let banner = format!(
         "\n========================================================================\n\
-         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 2)\n\
+         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 3)\n\
          \x20 Team Gintama | PID 1: scar-init | Kernel: {krel}\n\
          \x20 sched_ext: {scx_ops} ({scx_state}) | Userspace init complete in {uptime}s\n\
          ========================================================================\n\n"
