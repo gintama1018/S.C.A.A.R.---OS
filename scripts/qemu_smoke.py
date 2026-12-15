@@ -64,6 +64,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
         "-smp", "2",
         "-cdrom", iso_path,
         "-boot", "d",
+        "-net", "none",
         "-display", "none",
         "-monitor", "none",
         "-serial", "stdio",
@@ -122,11 +123,11 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
 
         # Commands use printf with %s format so serial TTY echo cannot trigger false positives
         assertions = [
-            (r"printf 'KREL=%s\n' \"$(uname -r)\"", [r"^KREL=.*-gintama\r?$", r"scar-initramfs:.*#"]),
-            (r"test -d /sys/kernel/sched_ext && printf 'SCX_%s\n' PASS", [r"^SCX_PASS\r?$", r"scar-initramfs:.*#"]),
-            (r"test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\n' PASS", [r"^CG2_PASS\r?$", r"scar-initramfs:.*#"]),
-            (r"test -b /dev/zram0 && printf 'ZRAM_%s\n' PASS", [r"^ZRAM_PASS\r?$", r"scar-initramfs:.*#"]),
-            (r"test -d /sys/fs/bpf && printf 'BPF_%s\n' PASS", [r"^BPF_PASS\r?$", r"scar-initramfs:.*#"]),
+            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama\r?$", r"scar-initramfs:.*#"]),
+            ("test -d /sys/kernel/sched_ext && printf 'SCX_%s\\n' PASS", [r"^SCX_PASS\r?$", r"scar-initramfs:.*#"]),
+            ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS\r?$", r"scar-initramfs:.*#"]),
+            ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS\r?$", r"scar-initramfs:.*#"]),
+            ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS\r?$", r"scar-initramfs:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
