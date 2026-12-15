@@ -180,6 +180,11 @@ done
 
 chroot "$ROOTFS_DIR" apt-get clean
 rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+# Remove pam_elogind/pam_systemd and D-Bus login1 activation to prevent 25s su/login hangs
+find "$ROOTFS_DIR/etc/pam.d" -type f -exec sed -i '/pam_elogind\.so/d;/pam_systemd\.so/d' {} +
+rm -f \
+  "$ROOTFS_DIR"/usr/share/dbus-1/system-services/org.freedesktop.login1*.service \
+  "$ROOTFS_DIR"/usr/share/dbus-1/system-services/org.freedesktop.elogind*.service
 cleanup_mounts
 
 echo "[scar-rootfs] Installing scar-init (PID 1), scx_scar, scar-ctl, and control symlinks..."

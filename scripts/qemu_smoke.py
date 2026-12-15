@@ -194,9 +194,9 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("grep -q 'tty0' /proc/consoles && grep -q 'ttyS0' /proc/consoles && ps -eo tty= | grep -qE '^tty1[[:space:]]*$' && printf 'TTY_%s\\n' DUAL_OK", [r"^TTY_DUAL_OK$", r"scar-os:.*#"]),
             ("id -u dev | grep -qx '1000' && test -S /run/dbus/system_bus_socket && test -S /run/seatd.sock && test -e /dev/dri/card0 && printf 'P3_ENV_%s\\n' OK", [r"^P3_ENV_OK$", r"scar-os:.*#"]),
             ("pgrep -x systemd-udevd >/dev/null && pgrep -x NetworkManager >/dev/null && printf 'P3_SVC_%s\\n' OK", [r"^P3_SVC_OK$", r"scar-os:.*#"]),
-            ("su -s /bin/sh dev -c 'scar-ctl status --json' | grep -q '\"ops\":\"scar\"' && /usr/local/bin/scar-statusbar | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK", [r"^P3_BAR_OK$", r"scar-os:.*#"]),
+            ("ctl_out=$(su -s /bin/sh dev -c 'scar-ctl status --json' 2>&1 || true); bar_out=$(/usr/local/bin/scar-statusbar 2>&1 || true); printf 'DEV_CTL=%s\\nSTATUSBAR=%s\\n' \"$ctl_out\" \"$bar_out\"; printf '%s' \"$ctl_out\" | grep -q '\"ops\":\"scar\"' && printf '%s' \"$bar_out\" | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK || printf 'P3_BAR_%s\\n' FAIL", [r"^P3_BAR_OK$", r"scar-os:.*#"]),
             ("ls /usr/lib/x86_64-linux-gnu/dri/*_dri.so >/dev/null && ls /lib/firmware/iwlwifi-* >/dev/null && printf 'P3_DRV_%s\\n' OK", [r"^P3_DRV_OK$", r"scar-os:.*#"]),
-            ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; pgrep -x sway >/dev/null && printf 'WAYLAND_%s\\n' OK", [r"^WAYLAND_OK$", r"scar-os:.*#"]),
+            ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; if pgrep -x sway >/dev/null; then printf 'WAYLAND_%s\\n' OK; else cat /tmp/sway.log 2>/dev/null || true; printf 'WAYLAND_%s\\n' FAIL; fi", [r"^WAYLAND_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:

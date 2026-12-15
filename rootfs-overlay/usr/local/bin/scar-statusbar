@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-status_json="$(scar-ctl status --json 2>/dev/null || echo '{"state":"unknown","ops":"none","mode":"unknown"}')"
+status_json="$(scar-ctl status --json 2>/dev/null || true)"
+[ -n "$status_json" ] || status_json='{"state":"unknown","ops":"none","mode":"unknown"}'
 mode="$(printf '%s' "$status_json" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
 ops="$(printf '%s' "$status_json" | sed -n 's/.*"ops":"\([^"]*\)".*/\1/p')"
 [ -n "$mode" ] || mode="unknown"

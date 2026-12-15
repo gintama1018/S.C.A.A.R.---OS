@@ -6,6 +6,12 @@ export XDG_CURRENT_DESKTOP="sway"
 export MOZ_ENABLE_WAYLAND=1
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 
+# Use hardware GLES2 on real Intel/AMD GPUs; use pixman fallback on virtual/QEMU DRM
+if ! grep -qE '0x8086|0x1002' /sys/class/drm/card*/device/vendor 2>/dev/null; then
+  export WLR_RENDERER=pixman
+  export WLR_NO_HARDWARE_CURSORS=1
+fi
+
 if [ -f "$HOME/.bashrc" ]; then
   . "$HOME/.bashrc"
 fi
