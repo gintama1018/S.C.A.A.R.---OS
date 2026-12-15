@@ -37,11 +37,21 @@ if [ ! -x "$SCAR_INIT_BIN" ]; then
   exit 1
 fi
 
-# Verify scar-init is statically linked so early boot has zero shared-lib fragility
-if ldd "$SCAR_INIT_BIN" >/dev/null 2>&1; then
-  echo "ERROR: $SCAR_INIT_BIN is dynamically linked; expected static musl binary." >&2
-  ldd "$SCAR_INIT_BIN" >&2 || true
-  exit 1
+# Verify scar-init is statically linked (supports static-PIE and non-PIE static ELFs)
+if command -v readelf >/dev/null 2>&1; then
+  if readelf -lW "$SCAR_INIT_BIN" | grep -qE '^[[:space:]]*INTERP[[:space:]]' || \
+     readelf -dW "$SCAR_INIT_BIN" | grep -q '(NEEDED)'; then
+    echo "ERROR: $SCAR_INIT_BIN requires a dynamic linker or shared libraries; expected static binary." >&2
+    readelf -lW "$SCAR_INIT_BIN" >&2 || true
+    exit 1
+  fi
+else
+  ldd_out="$(ldd "$SCAR_INIT_BIN" 2>&1 || true)"
+  if ! printf '%s\n' "$ldd_out" | grep -qE 'statically linked|not a dynamic executable'; then
+    echo "ERROR: $SCAR_INIT_BIN appears dynamically linked:" >&2
+    printf '%s\n' "$ldd_out" >&2
+    exit 1
+  fi
 fi
 
 cleanup_mounts() {
