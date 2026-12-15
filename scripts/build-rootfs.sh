@@ -123,27 +123,32 @@ cleanup_mounts
 
 echo "[scar-rootfs] Installing scar-init as PID 1 and control symlinks..."
 mkdir -p "$ROOTFS_DIR/usr/sbin"
-install -m 0755 "$SCAR_INIT_BIN" "$ROOTFS_DIR/sbin/scar-init"
+install -o 0 -g 0 -m 0755 "$SCAR_INIT_BIN" "$ROOTFS_DIR/sbin/scar-init"
 rm -f "$ROOTFS_DIR/sbin/init" "$ROOTFS_DIR/sbin/poweroff" "$ROOTFS_DIR/sbin/reboot" "$ROOTFS_DIR/sbin/halt"
 rm -f "$ROOTFS_DIR/usr/sbin/init" "$ROOTFS_DIR/usr/sbin/poweroff" "$ROOTFS_DIR/usr/sbin/reboot" "$ROOTFS_DIR/usr/sbin/halt"
 ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/init"
 ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/poweroff"
 ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/reboot"
 ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/halt"
+chown -h 0:0 "$ROOTFS_DIR/sbin/init" "$ROOTFS_DIR/sbin/poweroff" "$ROOTFS_DIR/sbin/reboot" "$ROOTFS_DIR/sbin/halt"
 
 echo "[scar-rootfs] Installing kernel modules for $KREL and running depmod..."
 mkdir -p "$ROOTFS_DIR/lib/modules"
 rm -rf "$ROOTFS_DIR/lib/modules/$KREL"
-cp -a "$MOD_SRC" "$ROOTFS_DIR/lib/modules/$KREL"
+cp -a --no-preserve=ownership "$MOD_SRC" "$ROOTFS_DIR/lib/modules/$KREL"
+chown -R 0:0 "$ROOTFS_DIR/lib/modules/$KREL"
 rm -f "$ROOTFS_DIR/lib/modules/$KREL/build" "$ROOTFS_DIR/lib/modules/$KREL/source"
 depmod -b "$ROOTFS_DIR" "$KREL"
 
 echo "[scar-rootfs] Applying rootfs-overlay..."
-cp -a "$ROOT_DIR/rootfs-overlay/." "$ROOTFS_DIR/"
+cp -a --no-preserve=ownership "$ROOT_DIR/rootfs-overlay/." "$ROOTFS_DIR/"
 find "$ROOTFS_DIR" -name '.gitkeep' -delete 2>/dev/null || true
-chown -R 0:0 "$ROOTFS_DIR/etc" "$ROOTFS_DIR/root"
+while IFS= read -r rel; do
+  chown -h 0:0 "$ROOTFS_DIR/$rel"
+done < <(cd "$ROOT_DIR/rootfs-overlay" && find . -mindepth 1 ! -name '.gitkeep' -printf '%P\n')
 chmod 0755 "$ROOTFS_DIR/etc/nftables.conf"
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS_DIR/etc/resolv.conf"
+chown 0:0 "$ROOTFS_DIR/etc/resolv.conf"
 
 # Mountpoints used during switch_root from initramfs
 mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/overlay"
@@ -169,4 +174,8 @@ rm -f "$OUT_SQUASHFS"
 mksquashfs "$ROOTFS_DIR" "$OUT_SQUASHFS" -comp zstd -Xcompression-level 19 -noappend
 
 ls -lh "$OUT_SQUASHFS"
+rm -rf "$ROOTFS_DIR"
+if [ -n "${SUDO_UID:-}" ] && [ -n "${SUDO_GID:-}" ]; then
+  chown -R "${SUDO_UID}:${SUDO_GID}" "$ROOT_DIR/work" "$OUT_DIR"
+fi
 echo "[scar-rootfs] Done."

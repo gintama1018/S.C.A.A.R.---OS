@@ -82,7 +82,9 @@ jobs:
           file init/target/x86_64-unknown-linux-musl/release/scar-init
 
       - name: Build stripped debootstrap rootfs & SquashFS
-        run: sudo bash scripts/build-rootfs.sh
+        run: |
+          mkdir -p work out
+          sudo bash scripts/build-rootfs.sh
 
       - name: Build early initramfs
         run: bash scripts/build-initramfs.sh
