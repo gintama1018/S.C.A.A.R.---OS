@@ -102,6 +102,7 @@ echo "[scar-rootfs] Installing core Phase 1 packages (no-install-recommends)..."
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   nftables \
+  netbase \
   procps \
   util-linux \
   kmod \
@@ -149,6 +150,9 @@ done < <(cd "$ROOT_DIR/rootfs-overlay" && find . -mindepth 1 ! -name '.gitkeep' 
 chmod 0755 "$ROOTFS_DIR/etc/nftables.conf"
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS_DIR/etc/resolv.conf"
 chown 0:0 "$ROOTFS_DIR/etc/resolv.conf"
+: > "$ROOTFS_DIR/etc/motd"
+chown 0:0 "$ROOTFS_DIR/etc/motd"
+chmod 0644 "$ROOTFS_DIR/etc/motd"
 
 # Mountpoints used during switch_root from initramfs
 mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/overlay"
@@ -162,11 +166,13 @@ rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
-# Verify PID 1 invariants before packing SquashFS
+# Verify PID 1 and network protocol invariants before packing SquashFS
 test -x "$ROOTFS_DIR/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"
+test -s "$ROOTFS_DIR/etc/protocols"
+grep -qE '^ipv6-icmp[[:space:]]+58' "$ROOTFS_DIR/etc/protocols"
 
 OUT_SQUASHFS="$OUT_DIR/rootfs.squashfs"
 echo "[scar-rootfs] Packing $OUT_SQUASHFS (zstd)..."

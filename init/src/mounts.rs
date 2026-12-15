@@ -4,16 +4,25 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::ptr;
 
-fn ensure_dir(path: &str, mode: u32) {
+fn ensure_mountpoint(path: &str) -> bool {
     let p = Path::new(path);
     if !p.exists() {
         if let Err(e) = fs::create_dir_all(p) {
             eprintln!("[scar-init] WARN: mkdir {path}: {e}");
-            return;
+            return false;
         }
     }
-    if let Err(e) = fs::set_permissions(p, fs::Permissions::from_mode(mode)) {
-        eprintln!("[scar-init] WARN: chmod {mode:#o} {path}: {e}");
+    true
+}
+
+fn ensure_dir(path: &str, mode: u32) {
+    if !ensure_mountpoint(path) {
+        return;
+    }
+    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(mode)) {
+        if e.raw_os_error() != Some(libc::EPERM) {
+            eprintln!("[scar-init] WARN: chmod {mode:#o} {path}: {e}");
+        }
     }
 }
 
@@ -26,10 +35,10 @@ fn is_mounted(target: &str) -> bool {
 }
 
 fn mount_fs(source: &str, target: &str, fstype: &str, flags: libc::c_ulong, data: Option<&str>) {
-    ensure_dir(target, 0o755);
     if target != "/proc" && is_mounted(target) {
         return;
     }
+    let _ = ensure_mountpoint(target);
 
     let c_src = CString::new(source).expect("valid CString source");
     let c_tgt = CString::new(target).expect("valid CString target");
