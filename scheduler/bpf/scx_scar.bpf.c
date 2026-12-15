@@ -203,15 +203,15 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
         return;
     }
 
-    u32 nr_cpus = (u32)scx_bpf_nr_cpu_ids();
+    s32 nr_cpus = scx_bpf_nr_cpu_ids();
     if (nr_cpus > 64)
         nr_cpus = 64;
 
-    u32 cpu;
+    s32 cpu;
     bpf_for(cpu, 0, nr_cpus) {
-        u8 t = get_cpu_tier((s32)cpu);
+        u8 t = get_cpu_tier(cpu);
         if (t > SCAR_TIER_INTERACTIVE) {
-            scx_bpf_kick_cpu((s32)cpu, SCX_KICK_PREEMPT);
+            scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
             if (st)
                 st->preempt_kicks++;
             return;

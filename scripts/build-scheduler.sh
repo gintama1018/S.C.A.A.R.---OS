@@ -46,8 +46,8 @@ echo "[scar-sched] Generating vmlinux.h directly from $VMLINUX..."
 test -s "$SCHED_BUILD/vmlinux.h"
 
 echo "[scar-sched] Compiling scx_scar.bpf.c for target=bpf..."
-clang -g -O2 -target bpf -D__TARGET_ARCH_x86 \
-  -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-value -Wno-pointer-sign \
+clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -mcpu=v3 \
+  -Wall -Werror -Wno-unused-parameter -Wno-unused-value -Wno-pointer-sign -Wno-compare-distinct-pointer-types \
   -I"$SCHED_BUILD" \
   -I"$ROOT_DIR/scheduler/bpf" \
   -I"$SRC_DIR/tools/sched_ext/include" \
@@ -67,7 +67,7 @@ gcc -O2 -Wall -Wextra -Werror -static \
   -I"$ROOT_DIR/scheduler/bpf" \
   "$ROOT_DIR/scheduler/src/scx_scar.c" \
   -o "$OUT_SCHED/scx_scar" \
-  $BPF_LIBS -pthread
+  -Wl,--start-group $BPF_LIBS -lelf -lz -lzstd -Wl,--end-group -pthread
 strip "$OUT_SCHED/scx_scar"
 
 echo "[scar-sched] Running scar-ctl unit tests & building static musl CLI..."
