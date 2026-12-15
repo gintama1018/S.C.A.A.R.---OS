@@ -1,7 +1,7 @@
 PRETTY_NAME="S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime)"
 NAME="S.C.A.A.R. OS"
-VERSION_ID="0.1"
-VERSION="0.1 (Phase 1 - Team Gintama)"
+VERSION_ID="0.3"
+VERSION="0.3 (Phase 3 - Team Gintama)"
 ID=scar
 ID_LIKE=debian
 HOME_URL="https://github.com/gintama1018/S.C.A.A.R.---OS"
