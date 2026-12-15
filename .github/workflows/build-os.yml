@@ -33,7 +33,8 @@ jobs:
             xorriso mtools dosfstools ovmf qemu-system-x86 python3
 
       - name: Restore kernel source & ccache
-        uses: actions/cache@v4
+        id: kernel-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             build/downloads
@@ -47,6 +48,16 @@ jobs:
           chmod +x scripts/*.sh scripts/*.py initramfs/init
           bash scripts/build-kernel.sh
           ccache -s || true
+
+      - name: Save kernel source & ccache immediately
+        if: steps.kernel-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/downloads
+            build/ccache
+          key: scar-kernel-v1-${{ hashFiles('kernel/version.env', 'kernel/scar.config', 'kernel/patches/**') }}
 
       - name: Build Phase 0 static BusyBox initramfs
         run: bash scripts/build-initramfs.sh

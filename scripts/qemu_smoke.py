@@ -11,6 +11,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import tty
+
+ANSI_CSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def find_ovmf() -> tuple[str, str] | None:
@@ -25,6 +28,10 @@ def find_ovmf() -> tuple[str, str] | None:
     return None
 
 
+def normalize_serial(text: str) -> str:
+    return ANSI_CSI_RE.sub("", text).replace("\r", "")
+
+
 def read_until_patterns(
     fd: int,
     proc: subprocess.Popen,
@@ -37,7 +44,8 @@ def read_until_patterns(
     while time.monotonic() < deadline:
         if proc.poll() is not None and not select.select([fd], [], [], 0.05)[0]:
             raise RuntimeError(
-                f"QEMU exited prematurely with code {proc.returncode} while waiting for {patterns}"
+                f"QEMU exited prematurely with code {proc.returncode} while waiting for {patterns}; "
+                f"tail={captured[-400:]!r}"
             )
         remaining = max(0.05, deadline - time.monotonic())
         r, _, _ = select.select([fd], [], [], min(0.25, remaining))
@@ -52,9 +60,29 @@ def read_until_patterns(
             sys.stdout.write(text)
             sys.stdout.flush()
             captured += text
-            if all(rx.search(captured) for rx in compiled):
-                return captured
-    raise TimeoutError(f"Timed out after {timeout_s:.1f}s waiting for patterns: {patterns}")
+            cleaned = normalize_serial(captured)
+            if all(rx.search(cleaned) for rx in compiled):
+                return cleaned
+    tail = normalize_serial(captured)[-400:]
+    raise TimeoutError(
+        f"Timed out after {timeout_s:.1f}s waiting for patterns: {patterns}; tail={tail!r}"
+    )
+
+
+def drain_pty(fd: int, duration_s: float = 0.25) -> None:
+    deadline = time.monotonic() + duration_s
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([fd], [], [], 0.05)
+        if not r:
+            continue
+        try:
+            chunk = os.read(fd, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        sys.stdout.write(chunk.decode("utf-8", errors="replace"))
+        sys.stdout.flush()
 
 
 def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s: float) -> tuple[float, str]:
@@ -96,6 +124,8 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
 
     print(f"\n=== [scar-smoke] Booting {iso_path} mode={mode} accel={accel} timeout={boot_timeout_s:.1f}s ===", flush=True)
     master_fd, slave_fd = pty.openpty()
+    # Put host PTY slave in raw mode so host OPOST/ONLCR/ECHO never mangles guest ttyS0 bytes
+    tty.setraw(slave_fd)
     start_time = time.monotonic()
 
     proc = subprocess.Popen(
@@ -119,20 +149,22 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             boot_timeout_s,
         )
         boot_elapsed = time.monotonic() - start_time
+        drain_pty(master_fd, 0.25)
         print(f"\n[scar-smoke] ({mode}/{accel}) Reached interactive initramfs shell in {boot_elapsed:.2f}s", flush=True)
 
         # Commands use printf with %s format so serial TTY echo cannot trigger false positives
         assertions = [
-            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama\r?$", r"scar-initramfs:.*#"]),
-            ("test -d /sys/kernel/sched_ext && printf 'SCX_%s\\n' PASS", [r"^SCX_PASS\r?$", r"scar-initramfs:.*#"]),
-            ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS\r?$", r"scar-initramfs:.*#"]),
-            ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS\r?$", r"scar-initramfs:.*#"]),
-            ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS\r?$", r"scar-initramfs:.*#"]),
+            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama$", r"scar-initramfs:.*#"]),
+            ("test -d /sys/kernel/sched_ext && printf 'SCX_%s\\n' PASS", [r"^SCX_PASS$", r"scar-initramfs:.*#"]),
+            ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS$", r"scar-initramfs:.*#"]),
+            ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS$", r"scar-initramfs:.*#"]),
+            ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS$", r"scar-initramfs:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
             os.write(master_fd, (shell_cmd + "\n").encode("utf-8"))
             read_until_patterns(master_fd, proc, patterns, 10.0)
+            drain_pty(master_fd, 0.1)
 
         os.write(master_fd, b"poweroff\n")
         exit_code = proc.wait(timeout=15)
@@ -157,7 +189,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", help="Path to scar-os-amd64.iso")
     parser.add_argument("--kvm-timeout", type=float, default=15.0, help="Max seconds with KVM")
-    parser.add_argument("--tcg-timeout", type=float, default=35.0, help="Max seconds under software TCG")
+    parser.add_argument("--tcg-timeout", type=float, default=45.0, help="Max seconds under software TCG")
     args = parser.parse_args()
 
     if not os.path.isfile(args.iso):
