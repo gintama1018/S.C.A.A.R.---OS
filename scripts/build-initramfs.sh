@@ -38,9 +38,23 @@ while IFS= read -r applet; do
 done < <("$BUSYBOX_BIN" --list)
 
 # Provide explicit forced poweroff/reboot/halt wrappers because BusyBox sh is PID 1
-for cmd in poweroff reboot halt; do
+cat > "$WORK_DIR/sbin/poweroff" <<'EOF'
+#!/bin/sh
+echo "[scar-initramfs] Executing poweroff..."
+sync
+/bin/busybox poweroff -f || true
+if [ -w /proc/sysrq-trigger ]; then
+  echo "[scar-initramfs] Fallback sysrq poweroff..."
+  echo 1 > /proc/sys/kernel/sysrq 2>/dev/null || true
+  echo o > /proc/sysrq-trigger
+fi
+EOF
+chmod 0755 "$WORK_DIR/sbin/poweroff"
+
+for cmd in reboot halt; do
   cat > "$WORK_DIR/sbin/$cmd" <<EOF
 #!/bin/sh
+echo "[scar-initramfs] Executing $cmd..."
 sync
 exec /bin/busybox $cmd -f
 EOF

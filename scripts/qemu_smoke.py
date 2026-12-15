@@ -104,8 +104,8 @@ def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -
         if rc is not None:
             drain_pty(fd, 0.1)
             return rc
-    tail = normalize_serial(captured)[-400:]
-    raise TimeoutError(f"QEMU did not exit within {timeout_s:.1f}s after poweroff; tail={tail!r}")
+    tail = captured[-400:]
+    raise TimeoutError(f"QEMU did not exit within {timeout_s:.1f}s after poweroff; raw_tail={tail!r}")
 
 
 def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s: float) -> tuple[float, str]:
@@ -182,6 +182,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS$", r"scar-initramfs:.*#"]),
             ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS$", r"scar-initramfs:.*#"]),
             ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS$", r"scar-initramfs:.*#"]),
+            ("printf 'PWR=%s:%s\\n' \"$(command -v poweroff)\" \"$(cat /sys/power/state 2>/dev/null || echo none)\"", [r"^PWR=/sbin/poweroff:", r"scar-initramfs:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
