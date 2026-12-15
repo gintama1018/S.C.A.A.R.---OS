@@ -171,10 +171,12 @@ if [ -e "$ROOTFS_DIR/lib/systemd/systemd" ] || [ -e "$ROOTFS_DIR/usr/lib/systemd
   echo "ERROR: systemd binary found in rootfs; systemd must not be used." >&2
   exit 1
 fi
-if chroot "$ROOTFS_DIR" dpkg-query -W -f='${Status}\n' systemd 2>/dev/null | grep -q "installed"; then
-  echo "ERROR: systemd package was pulled into rootfs; aborting." >&2
-  exit 1
-fi
+for forbidden_pkg in systemd systemd-sysv; do
+  if chroot "$ROOTFS_DIR" dpkg-query -W -f='${Status}\n' "$forbidden_pkg" 2>/dev/null | grep -qx 'install ok installed'; then
+    echo "ERROR: $forbidden_pkg package was pulled into rootfs; aborting." >&2
+    exit 1
+  fi
+done
 
 chroot "$ROOTFS_DIR" apt-get clean
 rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
