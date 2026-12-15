@@ -1,0 +1,162 @@
+================================================================================
+DEVFORGE OS — NO-SHORTCUT ENGINEERING PLAN & PHASED ROADMAP
+================================================================================
+Constraint: Local laptop storage strictly capped at 10-12 GB (Target: < 2.5 GB)
+Strategy:   Local code authoring + GitHub Actions CI builds + QEMU/USB testing
+================================================================================
+
+LOCAL DISK BUDGET ALLOCATION (MAX 12 GB AVAILABLE)
+--------------------------------------------------------------------------------
+1. Git Repository (configs, Rust PID 1, eBPF C code, docs)   :   ~30 MB
+2. Standalone QEMU (x86_64 emulator, no virtual disks)       :  ~450 MB
+3. Active Downloaded Bootable ISO (replace old ISO on pull)  : ~1,100 MB
+4. Rust toolchain (optional local syntax check via cargo)    :  ~900 MB
+--------------------------------------------------------------------------------
+TOTAL PEAK LOCAL USAGE                                       : ~2.48 GB
+SAFETY HEADROOM REMAINING ON LAPTOP                          : ~7.5 - 9.5 GB
+(Note: Never keep more than 1 downloaded .iso on disk; never create VM .vdi files)
+
+================================================================================
+PHASE 0: REPOSITORY, CI PIPELINE & HELLO-BOOT FOUNDATION
+================================================================================
+Goal: Prove the cloud build pipeline produces a real bootable x86_64 UEFI ISO
+      and boots headless in QEMU within GitHub Actions before adding complexity.
+
+Tasks:
+  [0.1] Initialize Git repo with layout from REPO_SCAFFOLD.md.
+  [0.2] Create GitHub Actions workflow (.github/workflows/build-os.yml) running
+        inside a pinned Debian/Ubuntu build container.
+  [0.3] Build minimal Linux 6.12+ kernel using curated Kconfig (KERNEL_CONFIG_SPEC.md).
+  [0.4] Build minimal initramfs (BusyBox) that drops into a shell in QEMU.
+  [0.5] Add automated CI smoke test: boot ISO in headless QEMU with serial
+        console and assert kernel banner + init reachability within 15 seconds.
+
+Exit Gate:
+  - Green GitHub Actions run producing bootable ISO < 150 MB (CLI-only stage).
+  - ISO boots on local QEMU in < 5 seconds.
+
+================================================================================
+PHASE 1: CUSTOM RUST PID 1 (forge-init) & CORE OS SUBSYSTEMS
+================================================================================
+Goal: Replace BusyBox init / systemd with our own statically linked Rust PID 1.
+
+Tasks:
+  [1.1] Implement early mounts: /proc, /sys, /dev, /dev/pts, /run, /tmp,
+        /sys/fs/cgroup (v2), /sys/fs/bpf.
+  [1.2] Implement zram setup (zstd compression, 50% physical RAM, swapon -p 100)
+        and apply /etc/sysctl.d/99-devforge.conf.
+  [1.3] Create cgroups v2 hierarchy: system.slice, interactive.slice,
+        devbuild.slice, bgbrowser.slice with memory/CPU/IO weights.
+  [1.4] Implement SIGCHLD zombie reaping loop and clean reboot/poweroff syscalls.
+  [1.5] Load default-deny nftables firewall ruleset at boot.
+  [1.6] Implement service supervisor + Unix control socket (/run/forge-init.sock).
+
+Exit Gate:
+  - Kernel boots directly into Rust PID 1 (ps -p 1 shows forge-init).
+  - `free -h` confirms zram swap active; `mount` confirms cgroup2 + bpffs.
+  - `reboot` and `poweroff` cleanly terminate without kernel panic.
+
+================================================================================
+PHASE 2: CUSTOM IN-KERNEL SCHEDULER (scx_devforge via sched_ext)
+================================================================================
+Goal: Write, verify, load, and test our custom eBPF CPU scheduler in Ring 0.
+
+Tasks:
+  [2.1] Write scx_devforge.bpf.c implementing 3 Dispatch Queues (DSQs):
+        DSQ_INTERACTIVE (high priority, short slice),
+        DSQ_DEVBUILD (throughput batch, longer slice),
+        DSQ_BACKGROUND (throttled background renderers/tasks).
+  [2.2] Implement task classification via cgroup ID + process comm heuristics
+        (compositor/browser-main vs compilers/bundlers vs background renderers).
+  [2.3] Expose BPF telemetry maps (dispatch counters, p99 wakeup latency,
+        active profile mode) to userspace.
+  [2.4] Write userspace loader (Rust/libbpf) supervised by forge-init.
+  [2.5] Write `forge-ctl` CLI to toggle modes (`auto`, `build-max`, `battery`)
+        and print live scheduler stats.
+  [2.6] Stress-test watchdog safety: confirm clean fallback to EEVDF on error.
+
+Exit Gate:
+  - `cat /sys/kernel/sched_ext/state` returns `enabled`.
+  - `cat /sys/kernel/sched_ext/root/ops` returns `devforge`.
+  - Under `stress-ng --cpu 0`, interactive latency benchmark stays < 2 ms p99.
+
+================================================================================
+PHASE 3: ZERO-BLOAT GRAPHICS, NETWORKING & REAL HARDWARE DRIVERS
+================================================================================
+Goal: Bring up hardware-accelerated Wayland desktop + Wi-Fi on real laptops.
+
+Tasks:
+  [3.1] Integrate Mesa/Vulkan + VA-API + DRM drivers (Intel i915, AMD amdgpu,
+        QEMU virtio-gpu) into rootfs.
+  [3.2] Package essential wireless firmware blobs (linux-firmware: iwlwifi,
+        rtl_nic, rtw88/89, ath10k/11k) + NetworkManager + nmtui.
+  [3.3] Configure `seatd` + unprivileged `dev` user + lightweight Wayland
+        compositor (Sway or Labwc) + minimal status bar (waybar/i3status).
+  [3.4] Wire live `forge-ctl stats` telemetry directly into the top status bar
+        (RAM used, zram ratio, active scheduler mode, interactive latency).
+  [3.5] Flash ISO to USB 3.0 pendrive and test cold boot on physical laptop
+        (Wi-Fi, trackpad, brightness, audio, external HDMI).
+
+Exit Gate:
+  - Physical laptop boots from USB directly into Wayland desktop in <= 3s
+    userspace time with idle RAM <= 350 MB and working Wi-Fi.
+
+================================================================================
+PHASE 4: CHROMIUM & DEVELOPER TOOLCHAIN INTEGRATION
+================================================================================
+Goal: Run real Chromium and modern dev tools at peak responsiveness.
+
+Tasks:
+  [4.1] Package Chromium with native Wayland + GPU + VA-API + `/tmp/chrome-cache`
+        wrapper (`/usr/local/bin/dev-chromium`).
+  [4.2] Verify `chrome://gpu` shows hardware acceleration and `chrome://sandbox`
+        shows full sandboxing active.
+  [4.3] Package core dev toolchain: git, gcc/g++, make, cmake, python3, nodejs,
+        npm, ripgrep, foot terminal, Neovim, and optional VS Code tarball/package.
+  [4.4] Wire automatic cgroup placement hooks:
+        - Compositor + active terminal/editor -> interactive.slice
+        - Compilers / npm / cargo / docker -> devbuild.slice
+        - Background Chromium renderers -> bgbrowser.slice
+  [4.5] Add `Mod+Shift+D` hotkey for instant Build-Max toggle with visual bar cue.
+
+Exit Gate:
+  - Open 20 real tabs in Chromium + VS Code + run parallel C++/Node build
+    simultaneously on 8 GB RAM without UI freezing or swap thrashing.
+
+================================================================================
+PHASE 5: REPRODUCIBLE BENCHMARK SUITE & HARDENING AUDIT
+================================================================================
+Goal: Prove performance quantitatively with zero hand-waving.
+
+Tasks:
+  [5.1] Implement automated benchmark harness (BENCHMARKS.md):
+        - Cold boot time (kernel + userspace)
+        - Idle RAM footprint
+        - Parallel build duration (medium C++ & Node/Vite repo)
+        - UI responsiveness / frame-time jitter during 100% CPU build
+        - Memory pressure test (20 Chrome tabs + compile on 8 GB RAM)
+  [5.2] Run identical benchmark suite on baseline OS (Windows 11 / Ubuntu) on
+        the exact same laptop hardware and log CSV/Markdown comparison tables.
+  [5.3] Execute SECURITY.md pre-release verification checklist completely.
+
+Exit Gate:
+  - Verified side-by-side numbers documented in repo with reproducible scripts.
+  - All security checklist gates passing.
+
+================================================================================
+PHASE 6: POLISH, LIVE DEMO REHEARSAL & PORTFOLIO PACKAGING
+================================================================================
+Goal: Make the OS bulletproof for live judging, technical interviews, and GitHub.
+
+Tasks:
+  [6.1] Prepare 2 identical bootable USB pendrives (primary + backup) + USB
+        Ethernet/Wi-Fi backup dongle for demo day.
+  [6.2] Script a tight 3-minute physical demo:
+        1) Cold boot physical laptop from USB into Wayland desktop.
+        2) Show `ps -p 1` (Rust forge-init), `sched_ext/root/ops` (devforge),
+           and sub-350 MB idle RAM.
+        3) Launch 15+ Chromium tabs + trigger parallel compile; show live
+           scheduler telemetry keeping UI smooth and toggling Build-Max mode.
+        4) Show side-by-side benchmark table vs stock OS on the same laptop.
+  [6.3] Publish clean GitHub release with ISO checksum, architecture diagram,
+        and demo video capture.

@@ -1,0 +1,85 @@
+name: Build S.C.A.A.R. OS ISO
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+env:
+  CCACHE_DIR: ${{ github.workspace }}/build/ccache
+  CCACHE_MAXSIZE: 2G
+
+jobs:
+  build-scar-os:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free extra runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android
+          df -h
+
+      - name: Install build & QEMU test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev dwarves \
+            ccache curl ca-certificates xz-utils zstd cpio fakeroot \
+            busybox-static grub-common grub-pc-bin grub-efi-amd64-bin \
+            xorriso mtools dosfstools ovmf qemu-system-x86 python3
+
+      - name: Restore kernel source & ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/downloads
+            build/ccache
+          key: scar-kernel-v1-${{ hashFiles('kernel/version.env', 'kernel/scar.config', 'kernel/patches/**') }}
+          restore-keys: |
+            scar-kernel-v1-
+
+      - name: Build custom Linux 6.12 (-gintama) kernel
+        run: |
+          chmod +x scripts/*.sh scripts/*.py initramfs/init
+          bash scripts/build-kernel.sh
+          ccache -s || true
+
+      - name: Build Phase 0 static BusyBox initramfs
+        run: bash scripts/build-initramfs.sh
+
+      - name: Build hybrid BIOS+UEFI ISO (scar-os-amd64.iso)
+        run: bash scripts/make-iso.sh
+
+      - name: Run headless QEMU BIOS & UEFI smoke tests
+        run: bash scripts/smoke-test-qemu.sh out/scar-os-amd64.iso
+
+      - name: Write build summary
+        if: always()
+        run: |
+          {
+            echo "### S.C.A.A.R. OS — Phase 0 Build Summary"
+            if [ -f out/kernel/kernel.release ]; then
+              echo "- **Kernel release:** \`$(cat out/kernel/kernel.release)\`"
+            fi
+            if [ -f out/scar-os-amd64.iso ]; then
+              echo "- **ISO size:** \`$(du -h out/scar-os-amd64.iso | awk '{print $1}')\`"
+            fi
+            if [ -f out/SHA256SUMS ]; then
+              echo "- **SHA-256:** \`$(cat out/SHA256SUMS)\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload bootable ISO & kernel metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: scar-os-amd64-iso
+          path: |
+            out/scar-os-amd64.iso
+            out/SHA256SUMS
+            out/kernel/kernel.release
+            out/kernel/config
+          retention-days: 7

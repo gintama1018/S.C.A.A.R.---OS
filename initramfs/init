@@ -1,0 +1,78 @@
+#!/bin/sh
+# S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime) - Phase 0 Initramfs /init
+# Team Gintama
+
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+export HOME=/root
+export ENV=/etc/shinit
+
+mount_if_needed() {
+  fstype="$1"
+  src="$2"
+  target="$3"
+  opts="${4:-}"
+  mkdir -p "$target"
+  if ! grep -q " $target " /proc/mounts 2>/dev/null; then
+    if [ -n "$opts" ]; then
+      mount -t "$fstype" -o "$opts" "$src" "$target" 2>/dev/null || true
+    else
+      mount -t "$fstype" "$src" "$target" 2>/dev/null || true
+    fi
+  fi
+}
+
+mkdir -p /proc /sys /dev /run /tmp
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount_if_needed devtmpfs devtmpfs /dev
+
+# Guarantee valid stdio on /dev/console even if devtmpfs was mounted post-entry
+if [ -c /dev/console ]; then
+  exec </dev/console >/dev/console 2>&1
+fi
+
+mount_if_needed devpts devpts /dev/pts "gid=5,mode=0620"
+mount_if_needed tmpfs tmpfs /run "mode=0755,nosuid,nodev"
+mount_if_needed tmpfs tmpfs /tmp "mode=1777,nosuid,nodev"
+mount_if_needed cgroup2 none /sys/fs/cgroup "nsdelegate"
+mount_if_needed bpf bpf /sys/fs/bpf
+
+# Quiet noisy kernel printk messages once user space takes console
+if [ -w /proc/sys/kernel/printk ]; then
+  echo "4 4 1 7" > /proc/sys/kernel/printk 2>/dev/null || true
+fi
+
+KREL="$(uname -r)"
+ARCH="$(uname -m)"
+UPTIME="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo unknown)"
+SCX_STATE="unavailable"
+[ -r /sys/kernel/sched_ext/state ] && SCX_STATE="$(cat /sys/kernel/sched_ext/state)"
+ZRAM_DEV="missing"
+[ -b /dev/zram0 ] && ZRAM_DEV="present"
+CGROUP_CONTROLLERS="none"
+[ -r /sys/fs/cgroup/cgroup.controllers ] && CGROUP_CONTROLLERS="$(cat /sys/fs/cgroup/cgroup.controllers)"
+
+echo ""
+echo "========================================================================"
+echo "  S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 0)"
+echo "  Team Gintama"
+echo "========================================================================"
+echo "  Kernel    : ${KREL} (${ARCH})"
+echo "  Uptime    : ${UPTIME}s"
+echo "  sched_ext : ${SCX_STATE}"
+echo "  zram0     : ${ZRAM_DEV}"
+echo "  cgroup2   : ${CGROUP_CONTROLLERS:-ready}"
+echo "  Commands  : uname -a | ls /sys/kernel/sched_ext | poweroff | reboot"
+echo "========================================================================"
+echo ""
+
+# Never exit PID 1; respawn interactive shell if exited
+while true; do
+  if command -v cttyhack >/dev/null 2>&1; then
+    setsid cttyhack /bin/sh
+  else
+    /bin/sh -i
+  fi
+  echo "[scar-initramfs] Shell exited; respawning (type 'poweroff' to shut down)."
+  sleep 1
+done

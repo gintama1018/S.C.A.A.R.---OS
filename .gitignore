@@ -1,0 +1,22 @@
+# Build artifacts and temporary outputs (keep local disk usage < 2.5 GB)
+*.iso
+*.img
+*.squashfs
+*.tar.xz
+*.tar.gz
+*.cpio
+*.cpio.zst
+*.log
+
+build/
+work/
+out/
+linux-*/
+init/target/
+scheduler/target/
+
+# OS / editor / Python cache noise
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc

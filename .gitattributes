@@ -1,0 +1,17 @@
+# Enforce LF line endings so scripts authored on Windows run cleanly on Linux CI
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.config text eol=lf
+*.conf text eol=lf
+*.env text eol=lf
+*.cfg text eol=lf
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.txt text eol=lf
+initramfs/init text eol=lf
