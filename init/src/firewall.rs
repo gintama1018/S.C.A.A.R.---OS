@@ -14,9 +14,10 @@ fn resolve_bin(name: &str) -> String {
 
 pub fn setup_hostname_and_loopback() {
     let hostname = fs::read_to_string("/etc/hostname")
+        .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|_| "scar-os".to_string());
+        .unwrap_or_else(|| "scar-os".to_string());
 
     if let Err(e) = fs::write("/proc/sys/kernel/hostname", format!("{hostname}\n")) {
         eprintln!("[scar-init] WARN: setting hostname={hostname} failed: {e}");
