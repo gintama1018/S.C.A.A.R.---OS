@@ -61,10 +61,13 @@ EOF
   chmod 0755 "$WORK_DIR/sbin/$cmd"
 done
 
-cat > "$WORK_DIR/etc/shinit" <<'EOF'
+cat > "$WORK_DIR/etc/profile" <<'EOF'
 export PS1='scar-initramfs:\w# '
+poweroff() { /sbin/poweroff "$@"; }
+reboot() { /sbin/reboot "$@"; }
+halt() { /sbin/halt "$@"; }
 EOF
-chmod 0644 "$WORK_DIR/etc/shinit"
+chmod 0644 "$WORK_DIR/etc/profile"
 
 cp "$ROOT_DIR/initramfs/init" "$WORK_DIR/init"
 chmod 0755 "$WORK_DIR/init"

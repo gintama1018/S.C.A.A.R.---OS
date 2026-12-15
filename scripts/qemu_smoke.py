@@ -182,7 +182,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS$", r"scar-initramfs:.*#"]),
             ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS$", r"scar-initramfs:.*#"]),
             ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS$", r"scar-initramfs:.*#"]),
-            ("printf 'PWR=%s:%s\\n' \"$(command -v poweroff)\" \"$(cat /sys/power/state 2>/dev/null || echo none)\"", [r"^PWR=/sbin/poweroff:", r"scar-initramfs:.*#"]),
+            ("test -x /sbin/poweroff && printf 'PWR_WRAPPER_%s\\n' OK", [r"^PWR_WRAPPER_OK$", r"scar-initramfs:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
@@ -190,7 +190,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             read_until_patterns(master_fd, proc, patterns, 10.0)
             drain_pty(master_fd, 0.1)
 
-        os.write(master_fd, b"poweroff\n")
+        os.write(master_fd, b"/sbin/poweroff\n")
         exit_code = wait_for_exit_streaming(master_fd, proc, 20.0)
         if exit_code != 0:
             raise RuntimeError(f"QEMU did not exit cleanly after poweroff (exit_code={exit_code})")

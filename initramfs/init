@@ -4,7 +4,7 @@
 
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export HOME=/root
-export ENV=/etc/shinit
+export ENV=/etc/profile
 
 mount_if_needed() {
   fstype="$1"
