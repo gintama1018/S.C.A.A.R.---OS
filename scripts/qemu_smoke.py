@@ -85,6 +85,29 @@ def drain_pty(fd: int, duration_s: float = 0.25) -> None:
         sys.stdout.flush()
 
 
+def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -> int:
+    deadline = time.monotonic() + timeout_s
+    captured = ""
+    while time.monotonic() < deadline:
+        r, _, _ = select.select([fd], [], [], 0.1)
+        if r:
+            try:
+                chunk = os.read(fd, 4096)
+            except OSError:
+                chunk = b""
+            if chunk:
+                text = chunk.decode("utf-8", errors="replace")
+                sys.stdout.write(text)
+                sys.stdout.flush()
+                captured += text
+        rc = proc.poll()
+        if rc is not None:
+            drain_pty(fd, 0.1)
+            return rc
+    tail = normalize_serial(captured)[-400:]
+    raise TimeoutError(f"QEMU did not exit within {timeout_s:.1f}s after poweroff; tail={tail!r}")
+
+
 def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s: float) -> tuple[float, str]:
     cmd = [
         "qemu-system-x86_64",
@@ -167,7 +190,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             drain_pty(master_fd, 0.1)
 
         os.write(master_fd, b"poweroff\n")
-        exit_code = proc.wait(timeout=15)
+        exit_code = wait_for_exit_streaming(master_fd, proc, 20.0)
         if exit_code != 0:
             raise RuntimeError(f"QEMU did not exit cleanly after poweroff (exit_code={exit_code})")
 
