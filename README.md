@@ -8,13 +8,14 @@
 
 ---
 
-## Current Status: Phase 1 (Custom Rust `PID 1` `scar-init` + Stripped `debootstrap` Rootfs)
+## Current Status: Phase 2 (In-Kernel `sched_ext` Scheduler `scx_scar` + `scar-ctl`)
 
 - **Kernel:** Linux 6.12.122 LTS (`CONFIG_LOCALVERSION="-gintama"`), SHA-256 verified from `kernel.org`, `1000 Hz`, `PREEMPT`, `CONFIG_SCHED_CLASS_EXT=y`, `DEBUG_INFO_BTF=y`, `zram`/`zstd`, `cgroups v2`, `DRM`, Wi-Fi modules, `nftables`, and namespace/seccomp sandboxing.
-- **PID 1 (`scar-init`):** Statically linked Rust binary (`x86_64-unknown-linux-musl`) mounted as `/sbin/scar-init` (`/sbin/init -> /sbin/scar-init`) with `prctl(PR_SET_NAME, "scar-init")`. Initializes `/proc`, `/sys`, `/dev`, `cgroup2`, `bpffs`, `/dev/zram0` (`zstd`, 50% RAM), `sysctl`, `cgroups v2` slices (`system.slice`, `interactive.slice`, `devbuild.slice`, `bgbrowser.slice`), default-deny `nftables`, `SIGCHLD` zombie reaper, service supervision, and `/run/scar-init.sock` control IPC (`/sbin/poweroff`, `/sbin/reboot`, `/sbin/halt`).
+- **PID 1 (`scar-init`):** Statically linked Rust binary (`x86_64-unknown-linux-musl`) mounted as `/sbin/scar-init` (`/sbin/init -> /sbin/scar-init`) with `prctl(PR_SET_NAME, "scar-init")`. Initializes `/proc`, `/sys`, `/dev`, `cgroup2`, `bpffs`, `/dev/zram0` (`zstd`, 50% RAM), `sysctl`, `cgroups v2` slices (`system.slice`, `interactive.slice`, `devbuild.slice`, `bgbrowser.slice`), default-deny `nftables`, populates `/sys/fs/bpf/scar/cgroup_tier_map`, supervises `scx_scar` + dual consoles (`tty1` & `ttyS0`), and serves `/run/scar-init.sock` control IPC (shutdown + `bgbrowser.slice` freeze/unfreeze).
+- **Scheduler (`scx_scar` + `scar-ctl`):** Custom Linux 6.12 `sched_ext` eBPF scheduler (`ops.name = "scar"`, `timeout_ms = 5000` watchdog fallback to EEVDF) built with kernel-matched `vmlinux.h` CO-RE BTF, 3 priority dispatch queues (`DSQ_INTERACTIVE` 2 ms + `SCX_KICK_PREEMPT`, `DSQ_DEVBUILD` 10 ms batch, `DSQ_BACKGROUND` 4 ms with anti-starvation deadline), O(1) cgroup tier lookup + exec-time compiler tagging, and `scar-ctl` (`status`, `mode <auto|build-max|battery>`, `stats`).
 - **Rootfs:** Stripped Debian `bookworm` (`--variant=minbase`, `systemd` excluded, apt caches/docs/manpages stripped) packed into `zstd` `rootfs.squashfs` with kernel modules and mounted via `tmpfs` `overlayfs` from live label `SCAR_LIVE`.
-- **ISO Image:** Hybrid BIOS + UEFI `scar-os-amd64.iso` (`< 300 MB` Phase 1 gate).
-- **Automated Verification:** `.github/workflows/build-os.yml` boots `scar-os-amd64.iso` in headless QEMU under **both BIOS and UEFI (OVMF)** and asserts `PID 1 == scar-init`, `-gintama`, `zram0` swap, `cgroup2` + `bpf` + `overlay`, 4 cgroup slices, `nftables` `policy drop;`, `/run/scar-init.sock`, no `systemd`, and clean `/sbin/poweroff` shutdown via `scar-init`.
+- **ISO Image:** Hybrid BIOS + UEFI `scar-os-amd64.iso` (`< 300 MB` gate, GRUB dual console output on VGA + serial).
+- **Automated Verification:** `.github/workflows/build-os.yml` boots `scar-os-amd64.iso` in headless QEMU under **both BIOS and UEFI (OVMF)** and asserts `PID 1 == scar-init`, `-gintama`, `sched_ext/state == enabled`, `sched_ext/root/ops == scar`, `scar-ctl status` & mode toggling (`build-max` freezing `bgbrowser.slice`, `battery`, `auto`), dual console (`tty1` + `ttyS0`), `zram0` swap, `nftables`, and clean `/sbin/poweroff`.
 
 ---
 

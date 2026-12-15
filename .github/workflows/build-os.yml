@@ -28,6 +28,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libssl-dev libelf-dev dwarves \
+            clang llvm libbpf-dev pkg-config zlib1g-dev libzstd-dev \
             ccache curl ca-certificates xz-utils zstd cpio fakeroot \
             busybox-static debootstrap debian-archive-keyring squashfs-tools \
             musl-tools grub-common grub-pc-bin grub-efi-amd64-bin \
@@ -56,9 +57,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             init/target
-          key: scar-rust-v1-${{ hashFiles('init/Cargo.toml', 'init/Cargo.lock') }}
+            scheduler/target
+          key: scar-rust-v2-${{ hashFiles('init/Cargo.toml', 'init/Cargo.lock', 'scheduler/Cargo.toml', 'scheduler/Cargo.lock') }}
           restore-keys: |
-            scar-rust-v1-
+            scar-rust-v2-
 
       - name: Build custom Linux 6.12 (-gintama) kernel
         run: |
@@ -81,6 +83,9 @@ jobs:
           (cd init && cargo test && cargo build --release --target x86_64-unknown-linux-musl)
           file init/target/x86_64-unknown-linux-musl/release/scar-init
 
+      - name: Build scx_scar (eBPF) & scar-ctl (CLI)
+        run: bash scripts/build-scheduler.sh
+
       - name: Build stripped debootstrap rootfs & SquashFS
         run: |
           mkdir -p work out
@@ -99,7 +104,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### S.C.A.A.R. OS — Phase 1 Build Summary"
+            echo "### S.C.A.A.R. OS — Phase 2 Build Summary"
             if [ -f out/kernel/kernel.release ]; then
               echo "- **Kernel release:** \`$(cat out/kernel/kernel.release)\`"
             fi

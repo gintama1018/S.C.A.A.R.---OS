@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 1 ISO."""
+"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 2 ISO."""
 
 import argparse
 import os
@@ -165,7 +165,8 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             proc,
             [
                 r"Linux version .*?-gintama",
-                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 1\)",
+                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 2\)",
+                r"sched_ext: scar \(enabled\)",
                 r"scar-os:.*#",
             ],
             boot_timeout_s,
@@ -184,6 +185,12 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("nft list ruleset | grep -q 'policy drop;' && printf 'NFT_%s\\n' DROP_OK", [r"^NFT_DROP_OK$", r"scar-os:.*#"]),
             ("test -S /run/scar-init.sock && test -L /sbin/poweroff && printf 'SOCK_%s\\n' OK", [r"^SOCK_OK$", r"scar-os:.*#"]),
             ("! test -e /lib/systemd/systemd && ! test -e /usr/lib/systemd/systemd && printf 'NOSYSTEMD_%s\\n' OK", [r"^NOSYSTEMD_OK$", r"scar-os:.*#"]),
+            ("printf 'SCX_STATE=%s\\n' \"$(cat /sys/kernel/sched_ext/state)\"", [r"^SCX_STATE=enabled$", r"scar-os:.*#"]),
+            ("printf 'SCX_OPS=%s\\n' \"$(cat /sys/kernel/sched_ext/root/ops)\"", [r"^SCX_OPS=scar$", r"scar-os:.*#"]),
+            ("scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: auto' && printf 'CTL_%s\\n' STATUS_OK", [r"^CTL_STATUS_OK$", r"scar-os:.*#"]),
+            ("scar-ctl mode build-max && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"1\" && scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: build-max' && printf 'CTL_%s\\n' BUILDMAX_OK", [r"^CTL_BUILDMAX_OK$", r"scar-os:.*#"]),
+            ("scar-ctl mode battery && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"0\" && scar-ctl mode auto && scar-ctl stats | grep -q 'dispatch_total' && printf 'CTL_%s\\n' MODES_OK", [r"^CTL_MODES_OK$", r"scar-os:.*#"]),
+            ("grep -q 'tty0' /proc/consoles && grep -q 'ttyS0' /proc/consoles && ps -eo tty= | grep -qE '^tty1[[:space:]]*$' && printf 'TTY_%s\\n' DUAL_OK", [r"^TTY_DUAL_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:

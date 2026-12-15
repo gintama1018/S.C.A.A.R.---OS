@@ -52,7 +52,7 @@ serial --unit=0 --speed=115200
 terminal_input console serial
 terminal_output console serial
 
-menuentry "S.C.A.A.R. OS (Phase 1 - Linux ${KREL})" {
+menuentry "S.C.A.A.R. OS (Phase 2 - Linux ${KREL})" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200 loglevel=6
     initrd /boot/initramfs.cpio.zst
 }

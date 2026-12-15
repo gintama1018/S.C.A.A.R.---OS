@@ -1,0 +1,19 @@
+[package]
+name = "scar-ctl"
+version = "0.2.0"
+edition = "2021"
+description = "S.C.A.A.R. OS sched_ext scheduler and cgroup control CLI"
+
+[[bin]]
+name = "scar-ctl"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

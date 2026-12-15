@@ -39,6 +39,13 @@ impl Supervisor {
 
         let specs = [
             ServiceSpec {
+                name: "scx_scar",
+                program: "/sbin/scx_scar",
+                args: &[],
+                cgroup_slice: "system.slice",
+                condition_dev: Some("/sbin/scx_scar"),
+            },
+            ServiceSpec {
                 name: "getty-ttyS0",
                 program: agetty_bin,
                 args: &[
@@ -83,8 +90,22 @@ impl Supervisor {
     }
 
     pub fn spawn_due_services(&mut self) {
+        self.spawn_matching(|_| true);
+    }
+
+    pub fn spawn_named(&mut self, target: &str) {
+        self.spawn_matching(|name| name == target);
+    }
+
+    fn spawn_matching<F>(&mut self, mut predicate: F)
+    where
+        F: FnMut(&str) -> bool,
+    {
         let now = Instant::now();
         for svc in &mut self.services {
+            if !predicate(svc.spec.name) {
+                continue;
+            }
             if svc.pid.is_some() {
                 continue;
             }

@@ -4,6 +4,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 
+use crate::{bpf, cgroups};
+
 pub const CONTROL_SOCK_PATH: &str = "/run/scar-init.sock";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -12,6 +14,9 @@ pub enum ControlCommand {
     Reboot,
     Halt,
     Status,
+    FreezeBg,
+    UnfreezeBg,
+    SyncTiers,
 }
 
 pub fn parse_command(raw: &str) -> Option<ControlCommand> {
@@ -20,6 +25,9 @@ pub fn parse_command(raw: &str) -> Option<ControlCommand> {
         "REBOOT" => Some(ControlCommand::Reboot),
         "HALT" => Some(ControlCommand::Halt),
         "STATUS" => Some(ControlCommand::Status),
+        "FREEZE_BG" => Some(ControlCommand::FreezeBg),
+        "UNFREEZE_BG" => Some(ControlCommand::UnfreezeBg),
+        "SYNC_TIERS" => Some(ControlCommand::SyncTiers),
         _ => None,
     }
 }
@@ -57,6 +65,39 @@ pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<Con
         Some(ControlCommand::Status) => {
             let _ = writeln!(stream, "OK {status_summary}");
             Some(ControlCommand::Status)
+        }
+        Some(ControlCommand::FreezeBg) => {
+            match cgroups::set_bg_freeze(true) {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK bgbrowser.slice frozen");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::FreezeBg)
+        }
+        Some(ControlCommand::UnfreezeBg) => {
+            match cgroups::set_bg_freeze(false) {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK bgbrowser.slice unfrozen");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::UnfreezeBg)
+        }
+        Some(ControlCommand::SyncTiers) => {
+            match bpf::sync_cgroup_tier_map() {
+                Ok(n) => {
+                    let _ = writeln!(stream, "OK cgroup_tier_map synced ({n} slices)");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::SyncTiers)
         }
         Some(cmd @ (ControlCommand::Poweroff | ControlCommand::Reboot | ControlCommand::Halt)) => {
             let _ = writeln!(stream, "OK");
@@ -113,6 +154,12 @@ mod tests {
         assert_eq!(parse_command("REBOOT"), Some(ControlCommand::Reboot));
         assert_eq!(parse_command("HALT"), Some(ControlCommand::Halt));
         assert_eq!(parse_command("status"), Some(ControlCommand::Status));
+        assert_eq!(parse_command("freeze_bg"), Some(ControlCommand::FreezeBg));
+        assert_eq!(
+            parse_command("UNFREEZE_BG"),
+            Some(ControlCommand::UnfreezeBg)
+        );
+        assert_eq!(parse_command("SYNC_TIERS"), Some(ControlCommand::SyncTiers));
         assert_eq!(parse_command("EXEC /bin/sh"), None);
     }
 }

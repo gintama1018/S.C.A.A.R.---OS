@@ -13,6 +13,8 @@ DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
 DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 KREL_FILE="$OUT_DIR/kernel/kernel.release"
 SCAR_INIT_BIN="${SCAR_INIT_BIN:-$ROOT_DIR/init/target/x86_64-unknown-linux-musl/release/scar-init}"
+SCX_SCAR_BIN="${SCX_SCAR_BIN:-$ROOT_DIR/out/scheduler/scx_scar}"
+SCAR_CTL_BIN="${SCAR_CTL_BIN:-$ROOT_DIR/out/scheduler/scar-ctl}"
 
 for req in debootstrap mksquashfs depmod; do
   if ! command -v "$req" >/dev/null 2>&1; then
@@ -32,27 +34,29 @@ if [ ! -d "$MOD_SRC" ]; then
   exit 1
 fi
 
-if [ ! -x "$SCAR_INIT_BIN" ]; then
-  echo "ERROR: Missing scar-init binary at $SCAR_INIT_BIN" >&2
-  exit 1
-fi
+for bin in "$SCAR_INIT_BIN" "$SCX_SCAR_BIN" "$SCAR_CTL_BIN"; do
+  if [ ! -x "$bin" ]; then
+    echo "ERROR: Missing required static binary at $bin" >&2
+    exit 1
+  fi
 
-# Verify scar-init is statically linked (supports static-PIE and non-PIE static ELFs)
-if command -v readelf >/dev/null 2>&1; then
-  if readelf -lW "$SCAR_INIT_BIN" | grep -qE '^[[:space:]]*INTERP[[:space:]]' || \
-     readelf -dW "$SCAR_INIT_BIN" | grep -q '(NEEDED)'; then
-    echo "ERROR: $SCAR_INIT_BIN requires a dynamic linker or shared libraries; expected static binary." >&2
-    readelf -lW "$SCAR_INIT_BIN" >&2 || true
-    exit 1
+  # Verify binary is statically linked (supports static-PIE and non-PIE static ELFs)
+  if command -v readelf >/dev/null 2>&1; then
+    if readelf -lW "$bin" | grep -qE '^[[:space:]]*INTERP[[:space:]]' || \
+       readelf -dW "$bin" | grep -q '(NEEDED)'; then
+      echo "ERROR: $bin requires a dynamic linker or shared libraries; expected static binary." >&2
+      readelf -lW "$bin" >&2 || true
+      exit 1
+    fi
+  else
+    ldd_out="$(ldd "$bin" 2>&1 || true)"
+    if ! printf '%s\n' "$ldd_out" | grep -qE 'statically linked|not a dynamic executable'; then
+      echo "ERROR: $bin appears dynamically linked:" >&2
+      printf '%s\n' "$ldd_out" >&2
+      exit 1
+    fi
   fi
-else
-  ldd_out="$(ldd "$SCAR_INIT_BIN" 2>&1 || true)"
-  if ! printf '%s\n' "$ldd_out" | grep -qE 'statically linked|not a dynamic executable'; then
-    echo "ERROR: $SCAR_INIT_BIN appears dynamically linked:" >&2
-    printf '%s\n' "$ldd_out" >&2
-    exit 1
-  fi
-fi
+done
 
 cleanup_mounts() {
   for m in dev/pts dev sys proc; do
@@ -122,9 +126,11 @@ chroot "$ROOTFS_DIR" apt-get clean
 rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
 cleanup_mounts
 
-echo "[scar-rootfs] Installing scar-init as PID 1 and control symlinks..."
-mkdir -p "$ROOTFS_DIR/usr/sbin"
+echo "[scar-rootfs] Installing scar-init (PID 1), scx_scar, scar-ctl, and control symlinks..."
+mkdir -p "$ROOTFS_DIR/usr/sbin" "$ROOTFS_DIR/usr/bin"
 install -o 0 -g 0 -m 0755 "$SCAR_INIT_BIN" "$ROOTFS_DIR/sbin/scar-init"
+install -o 0 -g 0 -m 0755 "$SCX_SCAR_BIN" "$ROOTFS_DIR/sbin/scx_scar"
+install -o 0 -g 0 -m 0755 "$SCAR_CTL_BIN" "$ROOTFS_DIR/usr/bin/scar-ctl"
 rm -f "$ROOTFS_DIR/sbin/init" "$ROOTFS_DIR/sbin/poweroff" "$ROOTFS_DIR/sbin/reboot" "$ROOTFS_DIR/sbin/halt"
 rm -f "$ROOTFS_DIR/usr/sbin/init" "$ROOTFS_DIR/usr/sbin/poweroff" "$ROOTFS_DIR/usr/sbin/reboot" "$ROOTFS_DIR/usr/sbin/halt"
 ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/init"
@@ -166,8 +172,10 @@ rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
-# Verify PID 1 and network protocol invariants before packing SquashFS
+# Verify PID 1, sched_ext binaries, and network protocol invariants before packing SquashFS
 test -x "$ROOTFS_DIR/sbin/scar-init"
+test -x "$ROOTFS_DIR/sbin/scx_scar"
+test -x "$ROOTFS_DIR/usr/bin/scar-ctl"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"

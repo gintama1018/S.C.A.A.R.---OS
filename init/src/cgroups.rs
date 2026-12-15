@@ -106,6 +106,15 @@ pub fn attach_pid_to_slice(slice: &str, pid: u32) {
     write_cg(&procs, &pid.to_string());
 }
 
+pub fn set_bg_freeze(freeze: bool) -> Result<(), String> {
+    let freeze_path = Path::new(CGROUP_ROOT)
+        .join("bgbrowser.slice")
+        .join("cgroup.freeze");
+    let val = if freeze { "1" } else { "0" };
+    fs::write(&freeze_path, val)
+        .map_err(|e| format!("write {} = {val}: {e}", freeze_path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

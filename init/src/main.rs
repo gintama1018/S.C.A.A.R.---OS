@@ -1,3 +1,4 @@
+mod bpf;
 mod cgroups;
 mod firewall;
 mod ipc;
@@ -7,9 +8,11 @@ mod sysctl;
 mod zram;
 
 use std::ffi::CString;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use ipc::ControlCommand;
 use supervisor::Supervisor;
@@ -89,6 +92,39 @@ fn execute_shutdown(sup: &mut Supervisor, action: ShutdownAction) -> ! {
     }
 }
 
+fn emit_banner_dual(banner: &str) {
+    print!("{banner}");
+    if Path::new("/dev/tty1").exists() {
+        if let Ok(mut tty) = OpenOptions::new().write(true).open("/dev/tty1") {
+            let _ = tty.write_all(banner.as_bytes());
+        }
+    }
+}
+
+fn wait_for_scx_ready() -> bool {
+    if !Path::new("/sbin/scx_scar").exists() {
+        return false;
+    }
+    let mut synced = false;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        if !synced && Path::new("/sys/fs/bpf/scar/cgroup_tier_map").exists() {
+            if let Ok(n) = bpf::sync_cgroup_tier_map() {
+                println!("[scar-init] cgroup_tier_map synced ({n} slices)");
+                synced = true;
+            }
+        }
+        let enabled = fs::read_to_string("/sys/kernel/sched_ext/state")
+            .map(|s| s.trim() == "enabled")
+            .unwrap_or(false);
+        if enabled && synced {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
 fn run_pid1() -> ! {
     set_process_name("scar-init");
     std::env::set_var(
@@ -97,11 +133,27 @@ fn run_pid1() -> ! {
     );
 
     mounts::mount_early_filesystems();
+    let _ = fs::create_dir_all("/sys/fs/bpf/scar");
     sysctl::apply_sysctl_dir("/etc/sysctl.d");
     zram::setup_zram();
     cgroups::setup_cgroups();
     firewall::setup_hostname_and_loopback();
     firewall::load_nftables();
+
+    let sigfd = setup_signalfd();
+    let listener = ipc::bind_control_socket();
+    let mut sup = Supervisor::new();
+    sup.spawn_named("scx_scar");
+
+    let mut tiers_synced = wait_for_scx_ready();
+    let scx_state = fs::read_to_string("/sys/kernel/sched_ext/state")
+        .unwrap_or_else(|_| "disabled".into())
+        .trim()
+        .to_string();
+    let scx_ops = fs::read_to_string("/sys/kernel/sched_ext/root/ops")
+        .unwrap_or_else(|_| "none".into())
+        .trim()
+        .to_string();
 
     let krel = fs::read_to_string("/proc/sys/kernel/osrelease")
         .unwrap_or_else(|_| "unknown".into())
@@ -112,23 +164,26 @@ fn run_pid1() -> ! {
         .and_then(|s| s.split_whitespace().next().map(str::to_string))
         .unwrap_or_else(|| "?".into());
 
-    println!();
-    println!("========================================================================");
-    println!("  S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 1)");
-    println!("  Team Gintama | PID 1: scar-init | Kernel: {krel}");
-    println!("  Userspace init complete in {uptime}s");
-    println!("========================================================================");
-    println!();
+    let banner = format!(
+        "\n========================================================================\n\
+         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 2)\n\
+         \x20 Team Gintama | PID 1: scar-init | Kernel: {krel}\n\
+         \x20 sched_ext: {scx_ops} ({scx_state}) | Userspace init complete in {uptime}s\n\
+         ========================================================================\n\n"
+    );
+    emit_banner_dual(&banner);
 
-    let sigfd = setup_signalfd();
-    let listener = ipc::bind_control_socket();
-    let mut sup = Supervisor::new();
     sup.spawn_due_services();
 
     let mut shutdown: Option<ShutdownAction> = None;
 
     while shutdown.is_none() {
         sup.spawn_due_services();
+        if !tiers_synced && Path::new("/sys/fs/bpf/scar/cgroup_tier_map").exists() {
+            if bpf::sync_cgroup_tier_map().is_ok() {
+                tiers_synced = true;
+            }
+        }
 
         let mut fds = Vec::new();
         if sigfd >= 0 {
