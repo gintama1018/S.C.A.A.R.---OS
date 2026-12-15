@@ -51,13 +51,13 @@ impl Supervisor {
         } else {
             "/usr/bin/seatd"
         };
-        let tty1_user = if std::fs::read_to_string("/etc/passwd")
+        let tty1_args: &'static [&'static str] = if std::fs::read_to_string("/etc/passwd")
             .map(|p| p.lines().any(|l| l.starts_with("dev:")))
             .unwrap_or(false)
         {
-            "dev"
+            &["--autologin", "dev", "--noclear", "tty1", "38400", "linux"]
         } else {
-            "root"
+            &["--autologin", "root", "--noclear", "tty1", "38400", "linux"]
         };
 
         let specs = [
@@ -114,14 +114,7 @@ impl Supervisor {
             ServiceSpec {
                 name: "getty-tty1",
                 program: agetty_bin,
-                args: &[
-                    "--autologin",
-                    tty1_user,
-                    "--noclear",
-                    "tty1",
-                    "38400",
-                    "linux",
-                ],
+                args: tty1_args,
                 cgroup_slice: "interactive.slice",
                 condition_dev: Some("/dev/tty1"),
             },
