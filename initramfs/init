@@ -1,10 +1,13 @@
 #!/bin/sh
-# S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime) - Phase 0 Initramfs /init
+# S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime) - Early Initramfs /init
 # Team Gintama
 
 export PATH=/sbin:/bin:/usr/sbin:/usr/bin
 export HOME=/root
 export ENV=/etc/profile
+
+LIVE_LABEL="SCAR_LIVE"
+SQUASHFS_REL="live/rootfs.squashfs"
 
 mount_if_needed() {
   fstype="$1"
@@ -21,12 +24,11 @@ mount_if_needed() {
   fi
 }
 
-mkdir -p /proc /sys /dev /run /tmp
+mkdir -p /proc /sys /dev /run /tmp /mnt/live /mnt/lower /mnt/overlay /mnt/root
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount_if_needed devtmpfs devtmpfs /dev
 
-# Guarantee valid stdio on /dev/console even if devtmpfs was mounted post-entry
 if [ -c /dev/console ]; then
   exec </dev/console >/dev/console 2>&1
 fi
@@ -34,45 +36,84 @@ fi
 mount_if_needed devpts devpts /dev/pts "gid=5,mode=0620"
 mount_if_needed tmpfs tmpfs /run "mode=0755,nosuid,nodev"
 mount_if_needed tmpfs tmpfs /tmp "mode=1777,nosuid,nodev"
-mount_if_needed cgroup2 none /sys/fs/cgroup "nsdelegate"
-mount_if_needed bpf bpf /sys/fs/bpf
 
-# Quiet noisy kernel printk messages once user space takes console
-if [ -w /proc/sys/kernel/printk ]; then
-  echo "4 4 1 7" > /proc/sys/kernel/printk 2>/dev/null || true
+echo "[scar-initramfs] Locating live medium (label=${LIVE_LABEL})..."
+
+is_scar_live_dev() {
+  dev="$1"
+  # Check ISO9660 Primary Volume Descriptor Volume ID at offset 32808 (sector 16 + 40 bytes)
+  pvd_id="$(dd if="$dev" bs=2048 skip=16 count=1 2>/dev/null | dd bs=1 skip=40 count=32 2>/dev/null | tr -cd 'A-Za-z0-9_')"
+  if [ "$pvd_id" = "$LIVE_LABEL" ]; then
+    return 0
+  fi
+  # Also check BusyBox blkid for FAT/exFAT/hybrid USB labels
+  if blkid "$dev" 2>/dev/null | grep -q "LABEL=\"${LIVE_LABEL}\""; then
+    return 0
+  fi
+  return 1
+}
+
+LIVE_DEV=""
+attempt=0
+while [ "$attempt" -lt 40 ]; do
+  for dev in /dev/sr* /dev/sd* /dev/vd* /dev/nvme*; do
+    [ -b "$dev" ] || continue
+    if is_scar_live_dev "$dev"; then
+      if mount -o ro "$dev" /mnt/live 2>/dev/null; then
+        if [ -f "/mnt/live/${SQUASHFS_REL}" ]; then
+          LIVE_DEV="$dev"
+          break 2
+        fi
+        umount /mnt/live 2>/dev/null || true
+      fi
+    fi
+  done
+  attempt=$((attempt + 1))
+  usleep 250000 2>/dev/null || sleep 1
+done
+
+if [ -n "$LIVE_DEV" ]; then
+  echo "[scar-initramfs] Found ${LIVE_LABEL} on ${LIVE_DEV}; mounting SquashFS + overlayfs..."
+  if mount -t squashfs -o ro,loop "/mnt/live/${SQUASHFS_REL}" /mnt/lower; then
+    mount -t tmpfs -o mode=0755,size=50% tmpfs /mnt/overlay
+    mkdir -p /mnt/overlay/upper /mnt/overlay/work
+    if mount -t overlay overlay \
+      -o lowerdir=/mnt/lower,upperdir=/mnt/overlay/upper,workdir=/mnt/overlay/work \
+      /mnt/root; then
+      if [ -x /mnt/root/sbin/scar-init ]; then
+        mkdir -p /mnt/root/live/medium /mnt/root/live/lower /mnt/root/live/overlay /mnt/root/dev
+        umount /dev/pts 2>/dev/null || true
+        umount /run 2>/dev/null || true
+        umount /tmp 2>/dev/null || true
+        mount --move /mnt/live /mnt/root/live/medium
+        mount --move /mnt/lower /mnt/root/live/lower
+        mount --move /mnt/overlay /mnt/root/live/overlay
+        mount --move /dev /mnt/root/dev
+        umount /sys 2>/dev/null || true
+        umount /proc 2>/dev/null || true
+        echo "[scar-initramfs] Switching root to /sbin/scar-init..."
+        exec switch_root /mnt/root /sbin/scar-init
+      else
+        echo "[scar-initramfs] ERROR: /sbin/scar-init missing inside rootfs!"
+      fi
+    else
+      echo "[scar-initramfs] ERROR: overlayfs mount failed!"
+    fi
+  else
+    echo "[scar-initramfs] ERROR: squashfs mount failed!"
+  fi
+else
+  echo "[scar-initramfs] ERROR: Timed out waiting for ${LIVE_LABEL} medium."
+  blkid 2>/dev/null || true
+  ls -la /dev/sr* /dev/sd* /dev/vd* /dev/nvme* 2>/dev/null || true
 fi
 
-KREL="$(uname -r)"
-ARCH="$(uname -m)"
-UPTIME="$(awk '{print $1}' /proc/uptime 2>/dev/null || echo unknown)"
-SCX_STATE="unavailable"
-[ -r /sys/kernel/sched_ext/state ] && SCX_STATE="$(cat /sys/kernel/sched_ext/state)"
-ZRAM_DEV="missing"
-[ -b /dev/zram0 ] && ZRAM_DEV="present"
-CGROUP_CONTROLLERS="none"
-[ -r /sys/fs/cgroup/cgroup.controllers ] && CGROUP_CONTROLLERS="$(cat /sys/fs/cgroup/cgroup.controllers)"
-
-echo ""
-echo "========================================================================"
-echo "  S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 0)"
-echo "  Team Gintama"
-echo "========================================================================"
-echo "  Kernel    : ${KREL} (${ARCH})"
-echo "  Uptime    : ${UPTIME}s"
-echo "  sched_ext : ${SCX_STATE}"
-echo "  zram0     : ${ZRAM_DEV}"
-echo "  cgroup2   : ${CGROUP_CONTROLLERS:-ready}"
-echo "  Commands  : uname -a | ls /sys/kernel/sched_ext | poweroff | reboot"
-echo "========================================================================"
-echo ""
-
-# Never exit PID 1; respawn interactive shell if exited
+echo "[scar-initramfs] Dropping to recovery shell (use /sbin/poweroff to shut down)."
 while true; do
   if command -v cttyhack >/dev/null 2>&1; then
     setsid cttyhack /bin/sh
   else
     /bin/sh -i
   fi
-  echo "[scar-initramfs] Shell exited; respawning (type 'poweroff' to shut down)."
   sleep 1
 done

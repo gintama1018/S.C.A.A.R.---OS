@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$(id -u)" -ne 0 ]; then
+  echo "ERROR: scripts/build-rootfs.sh must be run as root (use sudo)." >&2
+  exit 1
+fi
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT_DIR="$ROOT_DIR/out"
+ROOTFS_DIR="$ROOT_DIR/work/rootfs"
+DEBIAN_SUITE="${DEBIAN_SUITE:-bookworm}"
+DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
+KREL_FILE="$OUT_DIR/kernel/kernel.release"
+SCAR_INIT_BIN="${SCAR_INIT_BIN:-$ROOT_DIR/init/target/x86_64-unknown-linux-musl/release/scar-init}"
+
+for req in debootstrap mksquashfs depmod; do
+  if ! command -v "$req" >/dev/null 2>&1; then
+    echo "ERROR: Required tool not found: $req" >&2
+    exit 1
+  fi
+done
+
+if [ ! -f "$KREL_FILE" ]; then
+  echo "ERROR: Missing kernel release metadata at $KREL_FILE" >&2
+  exit 1
+fi
+KREL="$(cat "$KREL_FILE")"
+MOD_SRC="$OUT_DIR/modules/lib/modules/$KREL"
+if [ ! -d "$MOD_SRC" ]; then
+  echo "ERROR: Missing kernel modules at $MOD_SRC" >&2
+  exit 1
+fi
+
+if [ ! -x "$SCAR_INIT_BIN" ]; then
+  echo "ERROR: Missing scar-init binary at $SCAR_INIT_BIN" >&2
+  exit 1
+fi
+
+# Verify scar-init is statically linked so early boot has zero shared-lib fragility
+if ldd "$SCAR_INIT_BIN" >/dev/null 2>&1; then
+  echo "ERROR: $SCAR_INIT_BIN is dynamically linked; expected static musl binary." >&2
+  ldd "$SCAR_INIT_BIN" >&2 || true
+  exit 1
+fi
+
+cleanup_mounts() {
+  for m in dev/pts dev sys proc; do
+    if mountpoint -q "$ROOTFS_DIR/$m" 2>/dev/null; then
+      umount -lf "$ROOTFS_DIR/$m" || true
+    fi
+  done
+}
+trap cleanup_mounts EXIT
+
+rm -rf "$ROOTFS_DIR"
+mkdir -p "$ROOTFS_DIR" "$OUT_DIR"
+
+echo "[scar-rootfs] Bootstrapping minimal Debian ($DEBIAN_SUITE, --variant=minbase)..."
+debootstrap \
+  --variant=minbase \
+  --arch=amd64 \
+  --exclude=systemd,systemd-sysv,udev \
+  "$DEBIAN_SUITE" \
+  "$ROOTFS_DIR" \
+  "$DEBIAN_MIRROR"
+
+# Prevent dpkg from writing docs/manpages/info during package installs
+mkdir -p "$ROOTFS_DIR/etc/dpkg/dpkg.cfg.d"
+cat > "$ROOTFS_DIR/etc/dpkg/dpkg.cfg.d/01-nodoc" <<'EOF'
+path-exclude=/usr/share/doc/*
+path-exclude=/usr/share/man/*
+path-exclude=/usr/share/info/*
+path-exclude=/usr/share/lintian/*
+path-exclude=/usr/share/linda/*
+EOF
+
+# Prevent maintainer scripts from starting services inside chroot
+cat > "$ROOTFS_DIR/usr/sbin/policy-rc.d" <<'EOF'
+#!/bin/sh
+exit 101
+EOF
+chmod 0755 "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+
+cp -L /etc/resolv.conf "$ROOTFS_DIR/etc/resolv.conf" || true
+mount --bind /proc "$ROOTFS_DIR/proc"
+mount --bind /sys "$ROOTFS_DIR/sys"
+mount --bind /dev "$ROOTFS_DIR/dev"
+mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
+
+echo "[scar-rootfs] Installing core Phase 1 packages (no-install-recommends)..."
+chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
+chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+  nftables \
+  procps \
+  util-linux \
+  kmod \
+  iproute2
+
+# Strictly enforce: systemd must NOT be installed as PID 1
+if [ -e "$ROOTFS_DIR/lib/systemd/systemd" ] || [ -e "$ROOTFS_DIR/usr/lib/systemd/systemd" ]; then
+  echo "ERROR: systemd binary found in rootfs; systemd must not be used." >&2
+  exit 1
+fi
+if chroot "$ROOTFS_DIR" dpkg-query -W -f='${Status}\n' systemd 2>/dev/null | grep -q "installed"; then
+  echo "ERROR: systemd package was pulled into rootfs; aborting." >&2
+  exit 1
+fi
+
+chroot "$ROOTFS_DIR" apt-get clean
+rm -f "$ROOTFS_DIR/usr/sbin/policy-rc.d"
+cleanup_mounts
+
+echo "[scar-rootfs] Installing scar-init as PID 1 and control symlinks..."
+mkdir -p "$ROOTFS_DIR/usr/sbin"
+install -m 0755 "$SCAR_INIT_BIN" "$ROOTFS_DIR/sbin/scar-init"
+rm -f "$ROOTFS_DIR/sbin/init" "$ROOTFS_DIR/sbin/poweroff" "$ROOTFS_DIR/sbin/reboot" "$ROOTFS_DIR/sbin/halt"
+rm -f "$ROOTFS_DIR/usr/sbin/init" "$ROOTFS_DIR/usr/sbin/poweroff" "$ROOTFS_DIR/usr/sbin/reboot" "$ROOTFS_DIR/usr/sbin/halt"
+ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/init"
+ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/poweroff"
+ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/reboot"
+ln -sf /sbin/scar-init "$ROOTFS_DIR/sbin/halt"
+
+echo "[scar-rootfs] Installing kernel modules for $KREL and running depmod..."
+mkdir -p "$ROOTFS_DIR/lib/modules"
+rm -rf "$ROOTFS_DIR/lib/modules/$KREL"
+cp -a "$MOD_SRC" "$ROOTFS_DIR/lib/modules/$KREL"
+rm -f "$ROOTFS_DIR/lib/modules/$KREL/build" "$ROOTFS_DIR/lib/modules/$KREL/source"
+depmod -b "$ROOTFS_DIR" "$KREL"
+
+echo "[scar-rootfs] Applying rootfs-overlay..."
+cp -a "$ROOT_DIR/rootfs-overlay/." "$ROOTFS_DIR/"
+find "$ROOTFS_DIR" -name '.gitkeep' -delete 2>/dev/null || true
+chown -R 0:0 "$ROOTFS_DIR/etc" "$ROOTFS_DIR/root"
+chmod 0755 "$ROOTFS_DIR/etc/nftables.conf"
+printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS_DIR/etc/resolv.conf"
+
+# Mountpoints used during switch_root from initramfs
+mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/overlay"
+mkdir -p "$ROOTFS_DIR/proc" "$ROOTFS_DIR/sys" "$ROOTFS_DIR/dev" "$ROOTFS_DIR/run" "$ROOTFS_DIR/tmp"
+chmod 1777 "$ROOTFS_DIR/tmp"
+
+echo "[scar-rootfs] Stripping apt caches, docs, manpages, and logs..."
+rm -rf "$ROOTFS_DIR/var/cache/apt"/* "$ROOTFS_DIR/var/lib/apt/lists"/*
+rm -rf "$ROOTFS_DIR/usr/share/doc"/* "$ROOTFS_DIR/usr/share/man"/* "$ROOTFS_DIR/usr/share/info"/*
+rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
+find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
+rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
+
+# Verify PID 1 invariants before packing SquashFS
+test -x "$ROOTFS_DIR/sbin/scar-init"
+test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
+test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
+test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"
+
+OUT_SQUASHFS="$OUT_DIR/rootfs.squashfs"
+echo "[scar-rootfs] Packing $OUT_SQUASHFS (zstd)..."
+rm -f "$OUT_SQUASHFS"
+mksquashfs "$ROOTFS_DIR" "$OUT_SQUASHFS" -comp zstd -Xcompression-level 19 -noappend
+
+ls -lh "$OUT_SQUASHFS"
+echo "[scar-rootfs] Done."

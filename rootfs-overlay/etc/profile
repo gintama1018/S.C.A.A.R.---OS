@@ -1,0 +1,9 @@
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export TERM="${TERM:-vt100}"
+
+if [ "$(id -u)" -eq 0 ]; then
+  PS1='scar-os:\w# '
+else
+  PS1='scar-os:\w$ '
+fi
+export PS1

@@ -1,0 +1,118 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+
+pub const CONTROL_SOCK_PATH: &str = "/run/scar-init.sock";
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ControlCommand {
+    Poweroff,
+    Reboot,
+    Halt,
+    Status,
+}
+
+pub fn parse_command(raw: &str) -> Option<ControlCommand> {
+    match raw.trim().to_ascii_uppercase().as_str() {
+        "POWEROFF" => Some(ControlCommand::Poweroff),
+        "REBOOT" => Some(ControlCommand::Reboot),
+        "HALT" => Some(ControlCommand::Halt),
+        "STATUS" => Some(ControlCommand::Status),
+        _ => None,
+    }
+}
+
+pub fn bind_control_socket() -> Option<UnixListener> {
+    let path = Path::new(CONTROL_SOCK_PATH);
+    if path.exists() {
+        let _ = fs::remove_file(path);
+    }
+    let listener = match UnixListener::bind(path) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("[scar-init] ERROR: bind {CONTROL_SOCK_PATH}: {e}");
+            return None;
+        }
+    };
+    if let Err(e) = listener.set_nonblocking(true) {
+        eprintln!("[scar-init] WARN: set_nonblocking on control socket: {e}");
+    }
+    if let Err(e) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
+        eprintln!("[scar-init] WARN: chmod 0600 {CONTROL_SOCK_PATH}: {e}");
+    }
+    println!("[scar-init] Control socket listening on {CONTROL_SOCK_PATH}");
+    Some(listener)
+}
+
+pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<ControlCommand> {
+    let mut line = String::new();
+    let mut reader = BufReader::new(&stream);
+    if reader.read_line(&mut line).is_err() {
+        return None;
+    }
+
+    match parse_command(&line) {
+        Some(ControlCommand::Status) => {
+            let _ = writeln!(stream, "OK {status_summary}");
+            Some(ControlCommand::Status)
+        }
+        Some(cmd @ (ControlCommand::Poweroff | ControlCommand::Reboot | ControlCommand::Halt)) => {
+            let _ = writeln!(stream, "OK");
+            let _ = stream.flush();
+            Some(cmd)
+        }
+        None => {
+            let _ = writeln!(stream, "ERR unknown command");
+            None
+        }
+    }
+}
+
+pub fn send_client_command(cmd: &str) -> i32 {
+    let mut stream = match UnixStream::connect(CONTROL_SOCK_PATH) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[scar-ctl-power] ERROR: failed to connect to {CONTROL_SOCK_PATH}: {e}");
+            return 1;
+        }
+    };
+
+    if let Err(e) = writeln!(stream, "{cmd}") {
+        eprintln!("[scar-ctl-power] ERROR: write failed: {e}");
+        return 1;
+    }
+    let _ = stream.flush();
+
+    let mut resp = String::new();
+    let mut reader = BufReader::new(&stream);
+    if let Err(e) = reader.read_line(&mut resp) {
+        eprintln!("[scar-ctl-power] ERROR: read response failed: {e}");
+        return 1;
+    }
+
+    if resp.starts_with("OK") {
+        0
+    } else {
+        eprintln!(
+            "[scar-ctl-power] ERROR: scar-init returned: {}",
+            resp.trim()
+        );
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_allowlisted_commands_only() {
+        assert_eq!(parse_command("poweroff\n"), Some(ControlCommand::Poweroff));
+        assert_eq!(parse_command("REBOOT"), Some(ControlCommand::Reboot));
+        assert_eq!(parse_command("HALT"), Some(ControlCommand::Halt));
+        assert_eq!(parse_command("status"), Some(ControlCommand::Status));
+        assert_eq!(parse_command("EXEC /bin/sh"), None);
+    }
+}

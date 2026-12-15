@@ -1,0 +1,229 @@
+mod cgroups;
+mod firewall;
+mod ipc;
+mod mounts;
+mod supervisor;
+mod sysctl;
+mod zram;
+
+use std::ffi::CString;
+use std::fs;
+use std::os::fd::AsRawFd;
+use std::path::Path;
+
+use ipc::ControlCommand;
+use supervisor::Supervisor;
+
+#[derive(Clone, Copy)]
+enum ShutdownAction {
+    Poweroff,
+    Reboot,
+    Halt,
+}
+
+fn set_process_name(name: &str) {
+    if let Ok(cname) = CString::new(name) {
+        unsafe {
+            libc::prctl(libc::PR_SET_NAME, cname.as_ptr() as libc::c_ulong, 0, 0, 0);
+        }
+    }
+}
+
+fn setup_signalfd() -> libc::c_int {
+    unsafe {
+        let mut mask: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigaddset(&mut mask, libc::SIGCHLD);
+        libc::sigaddset(&mut mask, libc::SIGTERM);
+        libc::sigaddset(&mut mask, libc::SIGINT);
+        libc::sigaddset(&mut mask, libc::SIGUSR1);
+        libc::sigaddset(&mut mask, libc::SIGUSR2);
+        libc::sigprocmask(libc::SIG_BLOCK, &mask, std::ptr::null_mut());
+        libc::signalfd(-1, &mask, libc::SFD_NONBLOCK | libc::SFD_CLOEXEC)
+    }
+}
+
+fn reap_all_children(sup: &mut Supervisor) {
+    loop {
+        let mut status: libc::c_int = 0;
+        let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+        if pid <= 0 {
+            break;
+        }
+        sup.on_child_exit(pid as u32, status);
+    }
+}
+
+fn execute_shutdown(sup: &mut Supervisor, action: ShutdownAction) -> ! {
+    println!("[scar-init] Shutting down services...");
+    sup.stop_all();
+    reap_all_children(sup);
+
+    zram::teardown_swap();
+    unsafe {
+        libc::sync();
+    }
+
+    let cmd = match action {
+        ShutdownAction::Poweroff => {
+            println!("[scar-init] Powering off S.C.A.A.R. OS.");
+            libc::RB_POWER_OFF
+        }
+        ShutdownAction::Reboot => {
+            println!("[scar-init] Rebooting S.C.A.A.R. OS.");
+            libc::RB_AUTOBOOT
+        }
+        ShutdownAction::Halt => {
+            println!("[scar-init] Halting S.C.A.A.R. OS.");
+            libc::RB_HALT_SYSTEM
+        }
+    };
+
+    unsafe {
+        libc::reboot(cmd);
+    }
+
+    // Never exit PID 1 if reboot syscall somehow returns
+    loop {
+        unsafe { libc::pause() };
+    }
+}
+
+fn run_pid1() -> ! {
+    set_process_name("scar-init");
+    std::env::set_var(
+        "PATH",
+        "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    );
+
+    mounts::mount_early_filesystems();
+    sysctl::apply_sysctl_dir("/etc/sysctl.d");
+    zram::setup_zram();
+    cgroups::setup_cgroups();
+    firewall::setup_hostname_and_loopback();
+    firewall::load_nftables();
+
+    let krel = fs::read_to_string("/proc/sys/kernel/osrelease")
+        .unwrap_or_else(|_| "unknown".into())
+        .trim()
+        .to_string();
+    let uptime = fs::read_to_string("/proc/uptime")
+        .ok()
+        .and_then(|s| s.split_whitespace().next().map(str::to_string))
+        .unwrap_or_else(|| "?".into());
+
+    println!();
+    println!("========================================================================");
+    println!("  S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 1)");
+    println!("  Team Gintama | PID 1: scar-init | Kernel: {krel}");
+    println!("  Userspace init complete in {uptime}s");
+    println!("========================================================================");
+    println!();
+
+    let sigfd = setup_signalfd();
+    let listener = ipc::bind_control_socket();
+    let mut sup = Supervisor::new();
+    sup.spawn_due_services();
+
+    let mut shutdown: Option<ShutdownAction> = None;
+
+    while shutdown.is_none() {
+        sup.spawn_due_services();
+
+        let mut fds = Vec::new();
+        if sigfd >= 0 {
+            fds.push(libc::pollfd {
+                fd: sigfd,
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        let sock_idx = listener.as_ref().map(|l| {
+            fds.push(libc::pollfd {
+                fd: l.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+            fds.len() - 1
+        });
+
+        let timeout_ms = sup.next_backoff_ms();
+        let rc = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout_ms) };
+        if rc < 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::EINTR) {
+                reap_all_children(&mut sup);
+                continue;
+            }
+        }
+
+        if sigfd >= 0 && (fds[0].revents & libc::POLLIN) != 0 {
+            let mut info: libc::signalfd_siginfo = unsafe { std::mem::zeroed() };
+            let sz = std::mem::size_of::<libc::signalfd_siginfo>();
+            loop {
+                let n =
+                    unsafe { libc::read(sigfd, (&mut info as *mut _) as *mut libc::c_void, sz) };
+                if n != sz as isize {
+                    break;
+                }
+                match info.ssi_signo as i32 {
+                    libc::SIGCHLD => reap_all_children(&mut sup),
+                    libc::SIGTERM | libc::SIGUSR2 => shutdown = Some(ShutdownAction::Poweroff),
+                    libc::SIGINT | libc::SIGUSR1 => shutdown = Some(ShutdownAction::Reboot),
+                    _ => {}
+                }
+            }
+        }
+
+        if let (Some(idx), Some(ref l)) = (sock_idx, &listener) {
+            if (fds[idx].revents & libc::POLLIN) != 0 {
+                while let Ok((stream, _)) = l.accept() {
+                    match ipc::handle_client(stream, &sup.running_summary()) {
+                        Some(ControlCommand::Poweroff) => {
+                            shutdown = Some(ShutdownAction::Poweroff);
+                            break;
+                        }
+                        Some(ControlCommand::Reboot) => {
+                            shutdown = Some(ShutdownAction::Reboot);
+                            break;
+                        }
+                        Some(ControlCommand::Halt) => {
+                            shutdown = Some(ShutdownAction::Halt);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        // Belt-and-suspenders zombie sweep
+        reap_all_children(&mut sup);
+    }
+
+    execute_shutdown(&mut sup, shutdown.unwrap_or(ShutdownAction::Poweroff));
+}
+
+fn main() {
+    let pid = unsafe { libc::getpid() };
+    if pid == 1 {
+        run_pid1();
+    }
+
+    let arg0 = std::env::args().next().unwrap_or_default();
+    let invoked_as = Path::new(&arg0)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("scar-init");
+
+    let code = match invoked_as {
+        "poweroff" => ipc::send_client_command("POWEROFF"),
+        "reboot" => ipc::send_client_command("REBOOT"),
+        "halt" => ipc::send_client_command("HALT"),
+        _ => {
+            eprintln!("scar-init must run as PID 1 (or via poweroff/reboot/halt symlinks).");
+            1
+        }
+    };
+    std::process::exit(code);
+}

@@ -1,0 +1,213 @@
+use std::ffi::CString;
+use std::path::Path;
+use std::ptr;
+use std::time::{Duration, Instant};
+
+use crate::cgroups;
+
+struct ServiceSpec {
+    name: &'static str,
+    program: &'static str,
+    args: &'static [&'static str],
+    cgroup_slice: &'static str,
+    condition_dev: Option<&'static str>,
+}
+
+struct ManagedService {
+    spec: ServiceSpec,
+    pid: Option<u32>,
+    backoff_secs: u64,
+    next_start: Option<Instant>,
+}
+
+pub struct Supervisor {
+    services: Vec<ManagedService>,
+}
+
+fn has_active_serial_console() -> bool {
+    let consoles = std::fs::read_to_string("/proc/consoles").unwrap_or_default();
+    consoles.lines().any(|line| line.starts_with("ttyS0"))
+}
+
+impl Supervisor {
+    pub fn new() -> Self {
+        let agetty_bin = if Path::new("/sbin/agetty").exists() {
+            "/sbin/agetty"
+        } else {
+            "/usr/sbin/agetty"
+        };
+
+        let specs = [
+            ServiceSpec {
+                name: "getty-ttyS0",
+                program: agetty_bin,
+                args: &[
+                    "--autologin",
+                    "root",
+                    "--local-line",
+                    "--noclear",
+                    "ttyS0",
+                    "115200",
+                    "vt100",
+                ],
+                cgroup_slice: "interactive.slice",
+                condition_dev: Some("/dev/ttyS0"),
+            },
+            ServiceSpec {
+                name: "getty-tty1",
+                program: agetty_bin,
+                args: &["--autologin", "root", "--noclear", "tty1", "38400", "linux"],
+                cgroup_slice: "interactive.slice",
+                condition_dev: Some("/dev/tty1"),
+            },
+        ];
+
+        let serial_active = has_active_serial_console();
+        let services = specs
+            .into_iter()
+            .filter(|s| {
+                if s.name == "getty-ttyS0" && !serial_active {
+                    return false;
+                }
+                s.condition_dev.map_or(true, |d| Path::new(d).exists())
+            })
+            .map(|spec| ManagedService {
+                spec,
+                pid: None,
+                backoff_secs: 1,
+                next_start: Some(Instant::now()),
+            })
+            .collect();
+
+        Self { services }
+    }
+
+    pub fn spawn_due_services(&mut self) {
+        let now = Instant::now();
+        for svc in &mut self.services {
+            if svc.pid.is_some() {
+                continue;
+            }
+            if let Some(due) = svc.next_start {
+                if now < due {
+                    continue;
+                }
+            }
+            match spawn_in_new_session(svc.spec.program, svc.spec.args) {
+                Ok(pid) => {
+                    cgroups::attach_pid_to_slice(svc.spec.cgroup_slice, pid);
+                    svc.pid = Some(pid);
+                    svc.next_start = None;
+                }
+                Err(e) => {
+                    eprintln!("[scar-init] ERROR: spawning {} failed: {e}", svc.spec.name);
+                    let wait = svc.backoff_secs;
+                    svc.backoff_secs = (svc.backoff_secs * 2).min(30);
+                    svc.next_start = Some(Instant::now() + Duration::from_secs(wait));
+                }
+            }
+        }
+    }
+
+    pub fn on_child_exit(&mut self, pid: u32, status: i32) {
+        for svc in &mut self.services {
+            if svc.pid == Some(pid) {
+                svc.pid = None;
+                #[allow(unused_unsafe)]
+                let exited_clean =
+                    unsafe { libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 };
+                if exited_clean {
+                    svc.backoff_secs = 1;
+                    svc.next_start = Some(Instant::now());
+                } else {
+                    let wait = svc.backoff_secs;
+                    svc.backoff_secs = (svc.backoff_secs * 2).min(30);
+                    svc.next_start = Some(Instant::now() + Duration::from_secs(wait));
+                }
+                break;
+            }
+        }
+    }
+
+    pub fn next_backoff_ms(&self) -> i32 {
+        let now = Instant::now();
+        let mut min_ms: Option<i32> = None;
+        for svc in &self.services {
+            if svc.pid.is_none() {
+                if let Some(due) = svc.next_start {
+                    let ms = due.saturating_duration_since(now).as_millis().min(5000) as i32;
+                    min_ms = Some(min_ms.map_or(ms, |cur| cur.min(ms)));
+                }
+            }
+        }
+        min_ms.unwrap_or(1000)
+    }
+
+    pub fn running_summary(&self) -> String {
+        let active = self.services.iter().filter(|s| s.pid.is_some()).count();
+        format!("services={active}/{}", self.services.len())
+    }
+
+    pub fn stop_all(&mut self) {
+        for svc in &self.services {
+            if let Some(pid) = svc.pid {
+                unsafe {
+                    libc::kill(-(pid as libc::pid_t), libc::SIGTERM);
+                    libc::kill(pid as libc::pid_t, libc::SIGTERM);
+                }
+            }
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && self.services.iter().any(|s| s.pid.is_some()) {
+            let mut status: libc::c_int = 0;
+            let reaped = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
+            if reaped > 0 {
+                for svc in &mut self.services {
+                    if svc.pid == Some(reaped as u32) {
+                        svc.pid = None;
+                    }
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+
+        for svc in &mut self.services {
+            if let Some(pid) = svc.pid.take() {
+                unsafe {
+                    libc::kill(-(pid as libc::pid_t), libc::SIGKILL);
+                    libc::kill(pid as libc::pid_t, libc::SIGKILL);
+                }
+            }
+        }
+    }
+}
+
+fn spawn_in_new_session(program: &str, args: &[&str]) -> std::io::Result<u32> {
+    let c_prog = CString::new(program).expect("valid program path");
+    let mut c_args = Vec::with_capacity(args.len() + 1);
+    c_args.push(c_prog.clone());
+    for a in args {
+        c_args.push(CString::new(*a).expect("valid arg"));
+    }
+    let mut ptrs: Vec<*const libc::c_char> = c_args.iter().map(|s| s.as_ptr()).collect();
+    ptrs.push(ptr::null());
+
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    if pid == 0 {
+        unsafe {
+            libc::setsid();
+            // Unblock inherited signals for child process
+            let mut empty: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut empty);
+            libc::sigprocmask(libc::SIG_SETMASK, &empty, ptr::null_mut());
+            libc::execv(c_prog.as_ptr(), ptrs.as_ptr());
+            libc::_exit(127);
+        }
+    }
+    Ok(pid as u32)
+}

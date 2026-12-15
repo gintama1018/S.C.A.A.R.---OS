@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 0 ISO."""
+"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 1 ISO."""
 
 import argparse
 import os
@@ -45,7 +45,7 @@ def read_until_patterns(
         if proc.poll() is not None and not select.select([fd], [], [], 0.05)[0]:
             raise RuntimeError(
                 f"QEMU exited prematurely with code {proc.returncode} while waiting for {patterns}; "
-                f"tail={captured[-400:]!r}"
+                f"tail={normalize_serial(captured)[-400:]!r}"
             )
         remaining = max(0.05, deadline - time.monotonic())
         r, _, _ = select.select([fd], [], [], min(0.25, remaining))
@@ -85,7 +85,7 @@ def drain_pty(fd: int, duration_s: float = 0.25) -> None:
         sys.stdout.flush()
 
 
-def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -> int:
+def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -> tuple[int, str]:
     deadline = time.monotonic() + timeout_s
     captured = ""
     while time.monotonic() < deadline:
@@ -103,7 +103,7 @@ def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -
         rc = proc.poll()
         if rc is not None:
             drain_pty(fd, 0.1)
-            return rc
+            return rc, normalize_serial(captured)
     tail = captured[-400:]
     raise TimeoutError(f"QEMU did not exit within {timeout_s:.1f}s after poweroff; raw_tail={tail!r}")
 
@@ -111,7 +111,7 @@ def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -
 def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s: float) -> tuple[float, str]:
     cmd = [
         "qemu-system-x86_64",
-        "-m", "512M",
+        "-m", "1024M",
         "-smp", "2",
         "-cdrom", iso_path,
         "-boot", "d",
@@ -147,7 +147,6 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
 
     print(f"\n=== [scar-smoke] Booting {iso_path} mode={mode} accel={accel} timeout={boot_timeout_s:.1f}s ===", flush=True)
     master_fd, slave_fd = pty.openpty()
-    # Put host PTY slave in raw mode so host OPOST/ONLCR/ECHO never mangles guest ttyS0 bytes
     tty.setraw(slave_fd)
     start_time = time.monotonic()
 
@@ -166,23 +165,25 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             proc,
             [
                 r"Linux version .*?-gintama",
-                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime",
-                r"scar-initramfs:.*#",
+                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 1\)",
+                r"scar-os:.*#",
             ],
             boot_timeout_s,
         )
         boot_elapsed = time.monotonic() - start_time
         drain_pty(master_fd, 0.25)
-        print(f"\n[scar-smoke] ({mode}/{accel}) Reached interactive initramfs shell in {boot_elapsed:.2f}s", flush=True)
+        print(f"\n[scar-smoke] ({mode}/{accel}) Reached S.C.A.A.R. OS root shell in {boot_elapsed:.2f}s", flush=True)
 
-        # Commands use printf with %s format so serial TTY echo cannot trigger false positives
+        # Commands use printf with %s so serial TTY echo cannot trigger false positives
         assertions = [
-            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama$", r"scar-initramfs:.*#"]),
-            ("test -d /sys/kernel/sched_ext && printf 'SCX_%s\\n' PASS", [r"^SCX_PASS$", r"scar-initramfs:.*#"]),
-            ("test -e /sys/fs/cgroup/cgroup.controllers && printf 'CG2_%s\\n' PASS", [r"^CG2_PASS$", r"scar-initramfs:.*#"]),
-            ("test -b /dev/zram0 && printf 'ZRAM_%s\\n' PASS", [r"^ZRAM_PASS$", r"scar-initramfs:.*#"]),
-            ("test -d /sys/fs/bpf && printf 'BPF_%s\\n' PASS", [r"^BPF_PASS$", r"scar-initramfs:.*#"]),
-            ("test -x /sbin/poweroff && printf 'PWR_WRAPPER_%s\\n' OK", [r"^PWR_WRAPPER_OK$", r"scar-initramfs:.*#"]),
+            ("printf 'PID1=%s\\n' \"$(ps -p 1 -o comm=)\"", [r"^PID1=scar-init$", r"scar-os:.*#"]),
+            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama$", r"scar-os:.*#"]),
+            ("grep -q '/dev/zram0' /proc/swaps && printf 'ZRAM_%s\\n' SWAP_OK", [r"^ZRAM_SWAP_OK$", r"scar-os:.*#"]),
+            ("grep -q ' /sys/fs/cgroup cgroup2 ' /proc/mounts && grep -q ' /sys/fs/bpf bpf ' /proc/mounts && grep -q ' / overlay ' /proc/mounts && printf 'MOUNTS_%s\\n' OK", [r"^MOUNTS_OK$", r"scar-os:.*#"]),
+            ("test -d /sys/fs/cgroup/system.slice && test -d /sys/fs/cgroup/interactive.slice && test -d /sys/fs/cgroup/devbuild.slice && test -d /sys/fs/cgroup/bgbrowser.slice && printf 'CGROUP_%s\\n' SLICES_OK", [r"^CGROUP_SLICES_OK$", r"scar-os:.*#"]),
+            ("nft list ruleset | grep -q 'policy drop;' && printf 'NFT_%s\\n' DROP_OK", [r"^NFT_DROP_OK$", r"scar-os:.*#"]),
+            ("test -S /run/scar-init.sock && test -L /sbin/poweroff && printf 'SOCK_%s\\n' OK", [r"^SOCK_OK$", r"scar-os:.*#"]),
+            ("! test -e /lib/systemd/systemd && ! test -e /usr/lib/systemd/systemd && printf 'NOSYSTEMD_%s\\n' OK", [r"^NOSYSTEMD_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:
@@ -191,9 +192,13 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             drain_pty(master_fd, 0.1)
 
         os.write(master_fd, b"/sbin/poweroff\n")
-        exit_code = wait_for_exit_streaming(master_fd, proc, 20.0)
+        exit_code, shutdown_log = wait_for_exit_streaming(master_fd, proc, 20.0)
         if exit_code != 0:
             raise RuntimeError(f"QEMU did not exit cleanly after poweroff (exit_code={exit_code})")
+        if "[scar-init] Powering off S.C.A.A.R. OS." not in shutdown_log:
+            raise RuntimeError(
+                f"Expected scar-init shutdown banner not observed; shutdown_log={shutdown_log[-300:]!r}"
+            )
 
         print(f"\n=== [scar-smoke] ({mode}/{accel}) PASS in {boot_elapsed:.2f}s ===", flush=True)
         return boot_elapsed, accel
@@ -213,7 +218,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("iso", help="Path to scar-os-amd64.iso")
     parser.add_argument("--kvm-timeout", type=float, default=15.0, help="Max seconds with KVM")
-    parser.add_argument("--tcg-timeout", type=float, default=45.0, help="Max seconds under software TCG")
+    parser.add_argument("--tcg-timeout", type=float, default=60.0, help="Max seconds under software TCG")
     args = parser.parse_args()
 
     if not os.path.isfile(args.iso):
