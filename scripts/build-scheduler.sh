@@ -57,17 +57,22 @@ clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -mcpu=v3 \
 echo "[scar-sched] Generating BPF skeleton scx_scar.skel.h..."
 "$BPFTOOL_BIN" gen skeleton "$SCHED_BUILD/scx_scar.bpf.o" > "$SCHED_BUILD/scx_scar.skel.h"
 
-echo "[scar-sched] Building static userspace loader scx_scar..."
-BPF_CFLAGS="$(pkg-config --cflags libbpf 2>/dev/null || true)"
-BPF_LIBS="$(pkg-config --static --libs libbpf 2>/dev/null || echo '-lbpf -lelf -lz -lzstd')"
-# shellcheck disable=SC2086
-gcc -O2 -Wall -Wextra -Werror -static \
-  $BPF_CFLAGS \
+LIBBPF_INC="$BPFTOOL_DIR/libbpf/include"
+LIBBPF_A="$BPFTOOL_DIR/libbpf/libbpf.a"
+if [ ! -d "$LIBBPF_INC" ] || [ ! -f "$LIBBPF_A" ]; then
+  echo "ERROR: Expected libbpf v1.5 headers/archive in $BPFTOOL_DIR/libbpf" >&2
+  exit 1
+fi
+
+echo "[scar-sched] Building static userspace loader scx_scar (against libbpf v1.5)..."
+gcc -O2 -Wall -Werror -Wno-unused-parameter -static \
+  -I"$LIBBPF_INC" \
   -I"$SCHED_BUILD" \
   -I"$ROOT_DIR/scheduler/bpf" \
+  -I"$SRC_DIR/tools/sched_ext/include" \
   "$ROOT_DIR/scheduler/src/scx_scar.c" \
   -o "$OUT_SCHED/scx_scar" \
-  -Wl,--start-group $BPF_LIBS -lelf -lz -lzstd -Wl,--end-group -pthread
+  -Wl,--start-group "$LIBBPF_A" -lelf -lz -lzstd -Wl,--end-group -pthread
 strip "$OUT_SCHED/scx_scar"
 
 echo "[scar-sched] Running scar-ctl unit tests & building static musl CLI..."

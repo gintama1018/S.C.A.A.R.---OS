@@ -19,6 +19,7 @@
 
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
+#include <scx/common.h>
 
 #include "common.h"
 #include "scx_scar.skel.h"
