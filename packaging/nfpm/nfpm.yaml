@@ -1,0 +1,55 @@
+name: "scx-scar"
+arch: "amd64"
+platform: "linux"
+version: "${SCAR_PKG_VERSION}"
+release: "1"
+section: "admin"
+priority: "optional"
+maintainer: "Team Gintama <sonu.jangir2024@uem.edu.in>"
+description: |
+  Standalone sched_ext eBPF CPU scheduler (scx_scar) and control CLI (scar-ctl) from S.C.A.A.R. OS.
+  Prioritizes interactive desktop compositors/editors over parallel builds with cgroup v2 tiering.
+  Requires Linux 6.12+ kernel with CONFIG_SCHED_CLASS_EXT=y.
+homepage: "https://github.com/gintama1018/S.C.A.A.R.---OS"
+license: "GPL-2.0"
+
+contents:
+  - src: "${ROOT_DIR}/out/scheduler/scx_scar"
+    dst: "/usr/bin/scx_scar"
+    file_info:
+      mode: 0755
+
+  - src: "${ROOT_DIR}/out/scheduler/scar-ctl"
+    dst: "/usr/bin/scar-ctl"
+    file_info:
+      mode: 0755
+
+  - src: "${ROOT_DIR}/rootfs-overlay/usr/local/bin/scar-build"
+    dst: "/usr/bin/scar-build"
+    file_info:
+      mode: 0755
+
+  - src: "${ROOT_DIR}/packaging/systemd/scx_scar.service"
+    dst: "/usr/lib/systemd/system/scx_scar.service"
+    file_info:
+      mode: 0644
+
+  - src: "${ROOT_DIR}/packaging/systemd/scx_scar.default"
+    dst: "/etc/default/scx_scar"
+    type: "config|noreplace"
+    file_info:
+      mode: 0644
+
+  - src: "${ROOT_DIR}/packaging/systemd/scx_loader.toml.example"
+    dst: "/usr/share/doc/scx-scar/scx_loader.toml.example"
+    file_info:
+      mode: 0644
+
+  - src: "${ROOT_DIR}/README.md"
+    dst: "/usr/share/doc/scx-scar/README.md"
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: "${ROOT_DIR}/packaging/scripts/postinstall.sh"
+  preremove: "${ROOT_DIR}/packaging/scripts/preremove.sh"

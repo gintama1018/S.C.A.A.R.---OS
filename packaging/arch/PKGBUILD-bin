@@ -1,0 +1,26 @@
+# Maintainer: Team Gintama <sonu.jangir2024@uem.edu.in>
+pkgname=scx-scar-bin
+pkgver=0.6.0
+pkgrel=1
+pkgdesc="Prebuilt static scx_scar sched_ext eBPF CPU scheduler and scar-ctl CLI from S.C.A.A.R. OS"
+arch=('x86_64')
+url="https://github.com/gintama1018/S.C.A.A.R.---OS"
+license=('GPL-2.0-only')
+depends=('systemd')
+optdepends=('scx-tools: scx_loader / scxctl runtime management integration')
+backup=('etc/default/scx_scar')
+provides=('scx-scar' 'scx_scar' 'scar-ctl')
+conflicts=('scx-scar' 'scx-scar-git')
+source=("scx-scar-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/scx-scar-${pkgver}-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  local root="${srcdir}/scx-scar-${pkgver}-linux-x86_64"
+  install -Dm755 "${root}/bin/scx_scar" "${pkgdir}/usr/bin/scx_scar"
+  install -Dm755 "${root}/bin/scar-ctl" "${pkgdir}/usr/bin/scar-ctl"
+  install -Dm755 "${root}/bin/scar-build" "${pkgdir}/usr/bin/scar-build"
+  install -Dm644 "${root}/systemd/scx_scar.service" "${pkgdir}/usr/lib/systemd/system/scx_scar.service"
+  install -Dm644 "${root}/systemd/scx_scar.default" "${pkgdir}/etc/default/scx_scar"
+  install -Dm644 "${root}/systemd/scx_loader.toml.example" "${pkgdir}/usr/share/doc/${pkgname}/scx_loader.toml.example"
+  install -Dm644 "${root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

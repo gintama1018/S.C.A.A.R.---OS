@@ -124,7 +124,15 @@ static __always_inline u8 classify_comm(struct task_struct *p)
 
     if (COMM_IS(comm, "sway") ||
         COMM_IS(comm, "labwc") ||
+        COMM_IS(comm, "gnome-shell") ||
+        COMM_IS(comm, "kwin_wayland") ||
+        COMM_IS(comm, "Hyprland") ||
+        COMM_IS(comm, "wayfire") ||
+        COMM_IS(comm, "river") ||
         COMM_IS(comm, "foot") ||
+        COMM_IS(comm, "kitty") ||
+        COMM_IS(comm, "alacritty") ||
+        COMM_IS(comm, "ghostty") ||
         COMM_IS(comm, "scar-ctl")) {
         return SCAR_TIER_INTERACTIVE;
     }

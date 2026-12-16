@@ -1,0 +1,12 @@
+# Example scx_loader configuration snippet (/etc/scx_loader.toml) for scx_scar
+# Requires scx_scar installed at /usr/bin/scx_scar.
+
+default_sched = "scx_scar"
+default_mode = "Auto"
+
+[scheds.scx_scar]
+auto_mode = ["--mode", "auto"]
+gaming_mode = ["--mode", "auto"]
+lowlatency_mode = ["--mode", "auto"]
+powersave_mode = ["--mode", "battery"]
+server_mode = ["--mode", "build-max"]

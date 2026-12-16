@@ -1,0 +1,4 @@
+# Flags passed to /usr/bin/scx_scar when managed by systemd.
+# Profiles: --mode auto | --mode build-max | --mode battery
+# Add --stats to log periodic dispatch/kick counters to journald.
+SCX_SCAR_FLAGS="--mode auto"

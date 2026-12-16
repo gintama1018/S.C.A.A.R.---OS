@@ -1,0 +1,85 @@
+# Maintainer: Team Gintama <sonu.jangir2024@uem.edu.in>
+pkgname=scx-scar-git
+pkgver=0.6.0.r0.g0000000
+pkgrel=1
+_kver=6.12.122
+pkgdesc="S.C.A.A.R. OS sched_ext eBPF CPU scheduler (scx_scar) and cgroup control CLI (git version)"
+arch=('x86_64')
+url="https://github.com/gintama1018/S.C.A.A.R.---OS"
+license=('GPL-2.0-only')
+depends=('libbpf' 'libelf' 'zlib' 'zstd' 'systemd')
+makedepends=('git' 'bpf' 'clang' 'llvm' 'pkgconf' 'cargo' 'rust' 'tar' 'xz')
+optdepends=(
+  'scx-tools: scx_loader / scxctl runtime management integration'
+)
+backup=('etc/default/scx_scar')
+provides=('scx-scar' 'scx_scar' 'scar-ctl')
+conflicts=('scx-scar' 'scx-scar-bin')
+source=(
+  "${pkgname}::git+${url}.git"
+  "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${_kver}.tar.xz"
+)
+noextract=("linux-${_kver}.tar.xz")
+sha256sums=(
+  'SKIP'
+  '9996dbb27157f37ead16b49d64fef540a5a49e87165aeb129dd088d1dfc18f3a'
+)
+
+pkgver() {
+  cd "${srcdir}/${pkgname}"
+  git describe --long --tags --abbrev=7 2>/dev/null | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g' || echo "0.6.0.r$(git rev-list --count HEAD).g$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  tar -xf "${srcdir}/linux-${_kver}.tar.xz" \
+    "linux-${_kver}/tools/sched_ext/include" \
+    "linux-${_kver}/tools/lib/bpf"
+  cd "${srcdir}/${pkgname}/scheduler"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  local root="${srcdir}/${pkgname}"
+  local scx_inc="${srcdir}/linux-${_kver}/tools/sched_ext/include"
+  mkdir -p "${srcdir}/bpfbuild"
+
+  bpftool btf dump file /sys/kernel/btf/vmlinux format c > "${srcdir}/bpfbuild/vmlinux.h"
+
+  clang -g -O2 -target bpf -D__TARGET_ARCH_x86 -mcpu=v3 \
+    -Wall -Werror -Wno-unused-parameter -Wno-unused-value -Wno-pointer-sign -Wno-compare-distinct-pointer-types \
+    -I"${srcdir}/bpfbuild" \
+    -I"${root}/scheduler/bpf" \
+    -I"${scx_inc}" \
+    -c "${root}/scheduler/bpf/scx_scar.bpf.c" \
+    -o "${srcdir}/bpfbuild/scx_scar.bpf.o"
+
+  bpftool gen skeleton "${srcdir}/bpfbuild/scx_scar.bpf.o" > "${srcdir}/bpfbuild/scx_scar.skel.h"
+
+  gcc ${CFLAGS} -Wall -Werror -Wno-unused-parameter \
+    $(pkg-config --cflags libbpf) \
+    -I"${srcdir}/bpfbuild" \
+    -I"${root}/scheduler/bpf" \
+    -I"${scx_inc}" \
+    "${root}/scheduler/src/scx_scar.c" \
+    -o "${srcdir}/bpfbuild/scx_scar" \
+    $(pkg-config --libs libbpf) -lelf -lz -lzstd
+
+  cd "${root}/scheduler"
+  cargo build --frozen --release
+}
+
+check() {
+  cd "${srcdir}/${pkgname}/scheduler"
+  cargo test --frozen --release
+}
+
+package() {
+  local root="${srcdir}/${pkgname}"
+  install -Dm755 "${srcdir}/bpfbuild/scx_scar" "${pkgdir}/usr/bin/scx_scar"
+  install -Dm755 "${root}/scheduler/target/release/scar-ctl" "${pkgdir}/usr/bin/scar-ctl"
+  install -Dm755 "${root}/rootfs-overlay/usr/local/bin/scar-build" "${pkgdir}/usr/bin/scar-build"
+  install -Dm644 "${root}/packaging/systemd/scx_scar.service" "${pkgdir}/usr/lib/systemd/system/scx_scar.service"
+  install -Dm644 "${root}/packaging/systemd/scx_scar.default" "${pkgdir}/etc/default/scx_scar"
+  install -Dm644 "${root}/packaging/systemd/scx_loader.toml.example" "${pkgdir}/usr/share/doc/${pkgname}/scx_loader.toml.example"
+  install -Dm644 "${root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}

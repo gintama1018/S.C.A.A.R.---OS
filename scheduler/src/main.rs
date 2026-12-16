@@ -12,9 +12,16 @@ use std::process;
 use std::thread;
 use std::time::{Duration, Instant};
 
+const PIN_CGROUP_TIER_MAP: &str = "/sys/fs/bpf/scar/cgroup_tier_map";
 const PIN_CFG_PATH: &str = "/sys/fs/bpf/scar/scar_cfg";
 const PIN_STATS_PATH: &str = "/sys/fs/bpf/scar/scar_stats";
 const SCAR_INIT_SOCK: &str = "/run/scar-init.sock";
+const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+const SCAR_CTL_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const TIER_INTERACTIVE: u8 = 1;
+const TIER_DEVBUILD: u8 = 2;
+const TIER_BACKGROUND: u8 = 3;
 
 const BPF_MAP_LOOKUP_ELEM: libc::c_long = 1;
 const BPF_MAP_UPDATE_ELEM: libc::c_long = 2;
@@ -278,6 +285,158 @@ fn send_init_ipc(cmd: &str) -> Result<String, String> {
     }
 }
 
+fn is_init_sock_present() -> bool {
+    Path::new(SCAR_INIT_SOCK).exists()
+}
+
+fn is_systemd_present() -> bool {
+    Path::new("/run/systemd/system").exists()
+}
+
+fn runtime_backend_name() -> &'static str {
+    if is_init_sock_present() {
+        "scar-init"
+    } else if is_systemd_present() {
+        "systemd-cgroup"
+    } else {
+        "cgroupfs"
+    }
+}
+
+fn slice_dir_for_name(slice: &str) -> PathBuf {
+    Path::new(CGROUP_ROOT).join(slice)
+}
+
+fn slice_tier_for_name(slice: &str) -> u8 {
+    match slice {
+        "devbuild.slice" => TIER_DEVBUILD,
+        "bgbrowser.slice" => TIER_BACKGROUND,
+        _ => TIER_INTERACTIVE,
+    }
+}
+
+fn ensure_standalone_slices() -> Result<(), String> {
+    let root = Path::new(CGROUP_ROOT);
+    if !root.join("cgroup.controllers").exists() {
+        return Err(format!("cgroup2 controllers not mounted at {CGROUP_ROOT}"));
+    }
+
+    let mut enable_tokens = Vec::new();
+    if let Ok(ctrls) = fs::read_to_string(root.join("cgroup.controllers")) {
+        for ctrl in ["cpu", "io", "memory", "pids"] {
+            if ctrls.split_whitespace().any(|c| c == ctrl) {
+                enable_tokens.push(format!("+{ctrl}"));
+            }
+        }
+        if !enable_tokens.is_empty() {
+            let _ = fs::write(root.join("cgroup.subtree_control"), enable_tokens.join(" "));
+        }
+    }
+
+    let slices = [
+        ("interactive.slice", "400", TIER_INTERACTIVE),
+        ("devbuild.slice", "200", TIER_DEVBUILD),
+        ("bgbrowser.slice", "20", TIER_BACKGROUND),
+    ];
+
+    let tier_fd = bpf_obj_get(PIN_CGROUP_TIER_MAP).ok();
+    for (name, weight, tier) in slices {
+        let dir = slice_dir_for_name(name);
+        if !dir.exists() {
+            fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+            let _ = fs::write(dir.join("cpu.weight"), weight);
+        }
+        if let (Some(ref fd), Ok(meta)) = (&tier_fd, fs::metadata(&dir)) {
+            let cgid = meta.ino();
+            let _ = bpf_map_update(fd, &cgid.to_ne_bytes(), &[tier]);
+        }
+    }
+    Ok(())
+}
+
+fn read_bg_frozen_flag() -> bool {
+    let paths = [
+        PathBuf::from("/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze"),
+        PathBuf::from("/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze"),
+    ];
+    for p in paths {
+        if let Ok(s) = fs::read_to_string(&p) {
+            if s.trim() == "1" {
+                return true;
+            }
+        }
+    }
+    let uid = unsafe { libc::geteuid() };
+    let user_bg = PathBuf::from(format!(
+        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/scar-bgbrowser.slice/cgroup.freeze"
+    ));
+    if let Ok(s) = fs::read_to_string(user_bg) {
+        return s.trim() == "1";
+    }
+    false
+}
+
+fn find_scar_bg_freeze_paths() -> Vec<PathBuf> {
+    let mut out = vec![PathBuf::from(
+        "/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze",
+    )];
+    for candidate in ["/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze"] {
+        let p = PathBuf::from(candidate);
+        if p.exists() {
+            out.push(p);
+        }
+    }
+    if let Ok(entries) = fs::read_dir("/sys/fs/cgroup/user.slice") {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if let Some(uid) = name
+                .strip_prefix("user-")
+                .and_then(|s| s.strip_suffix(".slice"))
+            {
+                let freeze = p
+                    .join(format!("user@{uid}.service"))
+                    .join("scar-bgbrowser.slice")
+                    .join("cgroup.freeze");
+                if freeze.exists() {
+                    out.push(freeze);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn set_bg_freeze_direct(freeze: bool) -> Result<String, String> {
+    ensure_standalone_slices()?;
+    let val = if freeze { "1" } else { "0" };
+    let mut updated = 0usize;
+    let mut first_err: Option<String> = None;
+
+    for path in find_scar_bg_freeze_paths() {
+        match fs::write(&path, val) {
+            Ok(()) => updated += 1,
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(format!("write {} = {val}: {e}", path.display()));
+                }
+            }
+        }
+    }
+
+    if updated > 0 {
+        let state = if freeze { "frozen" } else { "unfrozen" };
+        Ok(format!(
+            "{} bgbrowser.slice {state} ({updated} slice target(s))",
+            runtime_backend_name()
+        ))
+    } else {
+        Err(first_err.unwrap_or_else(|| "no cgroup.freeze targets found".into()))
+    }
+}
+
 fn extract_json_str<'a>(json: &'a str, key: &str) -> &'a str {
     let needle = format!("\"{key}\":\"");
     let Some(start) = json.find(&needle) else {
@@ -290,9 +449,9 @@ fn extract_json_str<'a>(json: &'a str, key: &str) -> &'a str {
 fn cmd_status(json: bool) -> i32 {
     let state = read_trimmed("/sys/kernel/sched_ext/state").unwrap_or_else(|| "unavailable".into());
     let ops = read_trimmed("/sys/kernel/sched_ext/root/ops").unwrap_or_else(|| "none".into());
-    let bg_frozen =
-        read_trimmed("/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze").unwrap_or_else(|| "0".into());
-    let init_sock = Path::new(SCAR_INIT_SOCK).exists();
+    let bg_frozen = read_bg_frozen_flag();
+    let init_sock = is_init_sock_present();
+    let backend = runtime_backend_name();
 
     if let Ok(c) = read_cfg() {
         let mode_str = mode_name(c.mode);
@@ -302,9 +461,7 @@ fn cmd_status(json: bool) -> i32 {
 
         if json {
             println!(
-                "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"{mode_str}\",\"bg_frozen\":{},\"init_sock\":{},\"slices_ms\":[{si_ms},{sd_ms},{sb_ms}]}}",
-                bg_frozen == "1",
-                init_sock
+                "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"{mode_str}\",\"bg_frozen\":{bg_frozen},\"init_sock\":{init_sock},\"backend\":\"{backend}\",\"slices_ms\":[{si_ms},{sd_ms},{sb_ms}]}}"
             );
         } else {
             println!("sched_ext.state   : {state}");
@@ -313,15 +470,20 @@ fn cmd_status(json: bool) -> i32 {
             println!("scar.slices_ms    : interactive={si_ms} devbuild={sd_ms} background={sb_ms}");
             println!(
                 "bgbrowser.freeze  : {}",
-                if bg_frozen == "1" {
+                if bg_frozen {
                     "1 (frozen)"
                 } else {
                     "0 (active)"
                 }
             );
+            println!("scar.backend      : {backend}");
             println!(
                 "scar-init.sock    : {}",
-                if init_sock { "connected" } else { "missing" }
+                if init_sock {
+                    "connected"
+                } else {
+                    "missing (standalone)"
+                }
             );
         }
         return if state == "enabled" && ops == "scar" {
@@ -331,45 +493,52 @@ fn cmd_status(json: bool) -> i32 {
         };
     }
 
-    // Fallback over /run/scar-init.sock for unprivileged dev user
-    if let Ok(reply) = send_init_ipc("SCHED_STATUS") {
-        let payload = reply.strip_prefix("OK ").unwrap_or("{}").trim();
-        let mode_str = extract_json_str(payload, "mode");
-        if json {
-            println!("{payload}");
-        } else {
-            println!("sched_ext.state   : {state}");
-            println!("sched_ext.ops     : {ops}");
-            println!("scar.mode         : {mode_str}");
-            println!(
-                "bgbrowser.freeze  : {}",
-                if bg_frozen == "1" {
-                    "1 (frozen)"
-                } else {
-                    "0 (active)"
-                }
-            );
-            println!("scar-init.sock    : connected (ipc)");
+    // Fallback over /run/scar-init.sock for unprivileged dev user on S.C.A.A.R. OS
+    if init_sock {
+        if let Ok(reply) = send_init_ipc("SCHED_STATUS") {
+            let payload = reply.strip_prefix("OK ").unwrap_or("{}").trim();
+            let mode_str = extract_json_str(payload, "mode");
+            if json {
+                println!("{payload}");
+            } else {
+                println!("sched_ext.state   : {state}");
+                println!("sched_ext.ops     : {ops}");
+                println!("scar.mode         : {mode_str}");
+                println!(
+                    "bgbrowser.freeze  : {}",
+                    if bg_frozen {
+                        "1 (frozen)"
+                    } else {
+                        "0 (active)"
+                    }
+                );
+                println!("scar.backend      : scar-init");
+                println!("scar-init.sock    : connected (ipc)");
+            }
+            return if state == "enabled" && ops == "scar" && mode_str != "unloaded" {
+                0
+            } else {
+                1
+            };
         }
-        return if state == "enabled" && ops == "scar" && mode_str != "unloaded" {
-            0
-        } else {
-            1
-        };
     }
 
     if json {
         println!(
-            "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"unloaded\",\"bg_frozen\":{},\"init_sock\":{init_sock},\"slices_ms\":[0,0,0]}}",
-            bg_frozen == "1"
+            "{{\"state\":\"{state}\",\"ops\":\"{ops}\",\"mode\":\"unloaded\",\"bg_frozen\":{bg_frozen},\"init_sock\":{init_sock},\"backend\":\"{backend}\",\"slices_ms\":[0,0,0]}}"
         );
     } else {
         println!("sched_ext.state   : {state}");
         println!("sched_ext.ops     : {ops}");
         println!("scar.mode         : unloaded");
+        println!("scar.backend      : {backend}");
         println!(
             "scar-init.sock    : {}",
-            if init_sock { "connected" } else { "missing" }
+            if init_sock {
+                "connected"
+            } else {
+                "missing (standalone; run with sudo if BPF map unreadable)"
+            }
         );
     }
     1
@@ -384,35 +553,60 @@ fn cmd_mode(target_mode: &str) -> i32 {
         }
     };
 
-    if write_cfg(&cfg).is_ok() {
-        let ipc_cmd = if target_mode == "build-max" {
-            "FREEZE_BG"
-        } else {
-            "UNFREEZE_BG"
-        };
-        match send_init_ipc(ipc_cmd) {
-            Ok(reply) => {
-                println!("[scar-ctl] mode={target_mode} ({reply})");
-                return 0;
+    match write_cfg(&cfg) {
+        Ok(()) => {
+            if is_init_sock_present() {
+                let ipc_cmd = if target_mode == "build-max" {
+                    "FREEZE_BG"
+                } else {
+                    "UNFREEZE_BG"
+                };
+                match send_init_ipc(ipc_cmd) {
+                    Ok(reply) => {
+                        println!("[scar-ctl] mode={target_mode} ({reply})");
+                        return 0;
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[scar-ctl] WARN: mode={target_mode} updated in BPF, but IPC {ipc_cmd} failed: {e}"
+                        );
+                        return 1;
+                    }
+                }
             }
-            Err(e) => {
-                eprintln!(
-                    "[scar-ctl] WARN: mode={target_mode} updated in BPF, but IPC {ipc_cmd} failed: {e}"
-                );
-                return 1;
-            }
-        }
-    }
 
-    // Fallback via scar-init allowlisted SET_MODE IPC (for unprivileged dev user)
-    match send_init_ipc(&format!("SET_MODE {target_mode}")) {
-        Ok(reply) => {
-            println!("[scar-ctl] {reply}");
-            0
+            match set_bg_freeze_direct(target_mode == "build-max") {
+                Ok(detail) => {
+                    println!("[scar-ctl] mode={target_mode} ({detail})");
+                    0
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[scar-ctl] WARN: mode={target_mode} updated in BPF, but cgroup freeze failed: {e}"
+                    );
+                    1
+                }
+            }
         }
-        Err(e) => {
-            eprintln!("[scar-ctl] ERROR: {e}");
-            1
+        Err(direct_err) => {
+            if is_init_sock_present() {
+                // Fallback via scar-init allowlisted SET_MODE IPC (for unprivileged dev user)
+                match send_init_ipc(&format!("SET_MODE {target_mode}")) {
+                    Ok(reply) => {
+                        println!("[scar-ctl] {reply}");
+                        0
+                    }
+                    Err(e) => {
+                        eprintln!("[scar-ctl] ERROR: {e}");
+                        1
+                    }
+                }
+            } else {
+                eprintln!(
+                    "[scar-ctl] ERROR: {direct_err} (standalone mode requires root; retry with: sudo scar-ctl mode {target_mode})"
+                );
+                1
+            }
         }
     }
 }
@@ -982,15 +1176,25 @@ fn cmd_audit(args: &[String]) -> i32 {
     }
 
     let mut checks = Vec::new();
+    let standalone = !is_init_sock_present() && is_systemd_present();
 
-    // 1. PID 1 identity and absence of systemd
+    // 1. Runtime PID 1 mode
     let pid1_comm = read_trimmed("/proc/1/comm").unwrap_or_else(|| "unknown".into());
-    let has_systemd_dir = Path::new("/run/systemd/system").exists();
-    checks.push(AuditCheck {
-        id: "pid1_scar_init",
-        passed: pid1_comm == "scar-init" && !has_systemd_dir,
-        detail: format!("pid1_comm={pid1_comm} systemd_run_dir={has_systemd_dir}"),
-    });
+    let has_systemd_dir = is_systemd_present();
+    if standalone {
+        let cgroup_unified = Path::new("/sys/fs/cgroup/cgroup.controllers").exists();
+        checks.push(AuditCheck {
+            id: "standalone_systemd_cgroup2",
+            passed: has_systemd_dir && cgroup_unified,
+            detail: format!("pid1_comm={pid1_comm} unified_cgroup2={cgroup_unified}"),
+        });
+    } else {
+        checks.push(AuditCheck {
+            id: "pid1_scar_init",
+            passed: pid1_comm == "scar-init" && !has_systemd_dir,
+            detail: format!("pid1_comm={pid1_comm} systemd_run_dir={has_systemd_dir}"),
+        });
+    }
 
     // 2. sched_ext attached with scx_scar
     let scx_state =
@@ -1028,116 +1232,137 @@ fn cmd_audit(args: &[String]) -> i32 {
         detail: format!("kptr_restrict={kptr} dmesg_restrict={dmesg}"),
     });
 
-    // 5. nftables default-drop inbound policy
+    // 5. nftables default-drop inbound policy (strict on S.C.A.A.R. OS; cgroup slices check when standalone)
     let is_root = unsafe { libc::geteuid() } == 0;
-    let (fw_ok, fw_detail) = if is_root {
-        match process::Command::new("nft")
-            .args(["list", "ruleset"])
-            .output()
-        {
-            Ok(out) if out.status.success() => {
-                let text = String::from_utf8_lossy(&out.stdout);
-                let ok = text.contains("scar_filter") && text.contains("policy drop;");
-                (
-                    ok,
+    if standalone {
+        let slices_ok = Path::new("/sys/fs/cgroup/devbuild.slice").is_dir()
+            && Path::new("/sys/fs/cgroup/bgbrowser.slice").is_dir();
+        checks.push(AuditCheck {
+            id: "standalone_cgroup_slices",
+            passed: slices_ok,
+            detail: format!("devbuild_bgbrowser_slices={slices_ok}"),
+        });
+    } else {
+        let (fw_ok, fw_detail) = if is_root {
+            match process::Command::new("nft")
+                .args(["list", "ruleset"])
+                .output()
+            {
+                Ok(out) if out.status.success() => {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    let ok = text.contains("scar_filter") && text.contains("policy drop;");
+                    (
+                        ok,
+                        format!(
+                            "live nft ruleset scar_filter={}",
+                            text.contains("scar_filter")
+                        ),
+                    )
+                }
+                Ok(out) => (
+                    false,
                     format!(
-                        "live nft ruleset scar_filter={}",
-                        text.contains("scar_filter")
+                        "nft exited {:?}: {}",
+                        out.status.code(),
+                        String::from_utf8_lossy(&out.stderr).trim()
                     ),
+                ),
+                Err(e) => (false, format!("failed running nft: {e}")),
+            }
+        } else {
+            match fs::read_to_string("/etc/nftables.conf") {
+                Ok(text) => {
+                    let ok = text.contains("scar_filter") && text.contains("policy drop;");
+                    (ok, "verified /etc/nftables.conf (unprivileged user)".into())
+                }
+                Err(e) => (false, format!("cannot read /etc/nftables.conf: {e}")),
+            }
+        };
+        checks.push(AuditCheck {
+            id: "nftables_drop_policy",
+            passed: fw_ok,
+            detail: fw_detail,
+        });
+
+        // 6. Control socket privilege boundary
+        let sock_meta = fs::metadata(SCAR_INIT_SOCK);
+        let (sock_ok, sock_detail) = match sock_meta {
+            Ok(m) => {
+                let mode = m.permissions().mode() & 0o777;
+                let owner = m.uid();
+                (
+                    owner == 0 && (mode == 0o660 || mode == 0o600),
+                    format!("uid={owner} mode={mode:04o}"),
                 )
             }
-            Ok(out) => (
-                false,
-                format!(
-                    "nft exited {:?}: {}",
-                    out.status.code(),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                ),
-            ),
-            Err(e) => (false, format!("failed running nft: {e}")),
-        }
-    } else {
-        match fs::read_to_string("/etc/nftables.conf") {
-            Ok(text) => {
-                let ok = text.contains("scar_filter") && text.contains("policy drop;");
-                (ok, "verified /etc/nftables.conf (unprivileged user)".into())
+            Err(e) => (false, format!("missing {SCAR_INIT_SOCK}: {e}")),
+        };
+        checks.push(AuditCheck {
+            id: "init_sock_boundary",
+            passed: sock_ok,
+            detail: sock_detail,
+        });
+
+        // 7. Unprivileged desktop user and user namespace sandbox support
+        let dev_exists = fs::read_to_string("/etc/passwd")
+            .map(|s| has_unprivileged_dev_user(&s))
+            .unwrap_or(false);
+        let max_userns = read_trimmed("/proc/sys/user/max_user_namespaces")
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        checks.push(AuditCheck {
+            id: "unprivileged_dev_userns",
+            passed: dev_exists && max_userns > 0,
+            detail: format!("dev_uid1000={dev_exists} max_user_namespaces={max_userns}"),
+        });
+
+        // 8. Host internal storage isolation (must not mount host nvme/sd/vd outside /live/medium)
+        let mut bad_mounts = Vec::new();
+        let mounts_ok = if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+            for line in mounts.lines() {
+                let mut cols = line.split_whitespace();
+                let (Some(src), Some(target)) = (cols.next(), cols.next()) else {
+                    continue;
+                };
+                if is_disallowed_disk_mount(src, target) {
+                    bad_mounts.push(format!("{src}->{target}"));
+                }
             }
-            Err(e) => (false, format!("cannot read /etc/nftables.conf: {e}")),
-        }
-    };
-    checks.push(AuditCheck {
-        id: "nftables_drop_policy",
-        passed: fw_ok,
-        detail: fw_detail,
-    });
-
-    // 6. Control socket privilege boundary
-    let sock_meta = fs::metadata(SCAR_INIT_SOCK);
-    let (sock_ok, sock_detail) = match sock_meta {
-        Ok(m) => {
-            let mode = m.permissions().mode() & 0o777;
-            let owner = m.uid();
-            (
-                owner == 0 && (mode == 0o660 || mode == 0o600),
-                format!("uid={owner} mode={mode:04o}"),
-            )
-        }
-        Err(e) => (false, format!("missing {SCAR_INIT_SOCK}: {e}")),
-    };
-    checks.push(AuditCheck {
-        id: "init_sock_boundary",
-        passed: sock_ok,
-        detail: sock_detail,
-    });
-
-    // 7. Unprivileged desktop user and user namespace sandbox support
-    let dev_exists = fs::read_to_string("/etc/passwd")
-        .map(|s| has_unprivileged_dev_user(&s))
-        .unwrap_or(false);
-    let max_userns = read_trimmed("/proc/sys/user/max_user_namespaces")
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(0);
-    checks.push(AuditCheck {
-        id: "unprivileged_dev_userns",
-        passed: dev_exists && max_userns > 0,
-        detail: format!("dev_uid1000={dev_exists} max_user_namespaces={max_userns}"),
-    });
-
-    // 8. Host internal storage isolation (must not mount host nvme/sd/vd outside /live/medium)
-    let mut bad_mounts = Vec::new();
-    let mounts_ok = if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
-        for line in mounts.lines() {
-            let mut cols = line.split_whitespace();
-            let (Some(src), Some(target)) = (cols.next(), cols.next()) else {
-                continue;
-            };
-            if is_disallowed_disk_mount(src, target) {
-                bad_mounts.push(format!("{src}->{target}"));
-            }
-        }
-        bad_mounts.is_empty()
-    } else {
-        false
-    };
-    checks.push(AuditCheck {
-        id: "host_disks_isolated",
-        passed: mounts_ok,
-        detail: if bad_mounts.is_empty() {
-            "no host block partitions mounted".into()
+            bad_mounts.is_empty()
         } else {
-            format!("mounted={}", bad_mounts.join(","))
-        },
-    });
+            false
+        };
+        checks.push(AuditCheck {
+            id: "host_disks_isolated",
+            passed: mounts_ok,
+            detail: if bad_mounts.is_empty() {
+                "no host block partitions mounted".into()
+            } else {
+                format!("mounted={}", bad_mounts.join(","))
+            },
+        });
+    }
 
-    // 9. zram0 swap active
+    // Swap / zram0 check (required on S.C.A.A.R. OS; any swap active when standalone)
     let zram_blk = Path::new("/sys/block/zram0").exists();
     let zram_swap = fs::read_to_string("/proc/swaps")
         .map(|s| s.lines().any(|l| l.starts_with("/dev/zram0")))
         .unwrap_or(false);
+    let any_swap = fs::read_to_string("/proc/swaps")
+        .map(|s| s.lines().count() > 1)
+        .unwrap_or(false);
     checks.push(AuditCheck {
-        id: "zram0_swap_active",
-        passed: zram_blk && zram_swap,
-        detail: format!("sys_block={zram_blk} proc_swaps={zram_swap}"),
+        id: if standalone {
+            "swap_active"
+        } else {
+            "zram0_swap_active"
+        },
+        passed: if standalone {
+            any_swap
+        } else {
+            zram_blk && zram_swap
+        },
+        detail: format!("sys_block={zram_blk} proc_swaps={zram_swap} any_swap={any_swap}"),
     });
 
     let passed_count = checks.iter().filter(|c| c.passed).count();
@@ -1189,19 +1414,72 @@ fn run_ipc_command(slice: &str) -> Option<&'static str> {
     }
 }
 
+fn slice_name_for_arg(slice: &str) -> Option<&'static str> {
+    match slice {
+        "build" | "devbuild" => Some("devbuild.slice"),
+        "bg" | "bgbrowser" => Some("bgbrowser.slice"),
+        "interactive" => Some("interactive.slice"),
+        _ => None,
+    }
+}
+
+fn systemd_user_slice_for_arg(slice: &str) -> Option<&'static str> {
+    match slice {
+        "build" | "devbuild" => Some("scar-devbuild.slice"),
+        "bg" | "bgbrowser" => Some("scar-bgbrowser.slice"),
+        "interactive" => Some("scar-interactive.slice"),
+        _ => None,
+    }
+}
+
 fn cmd_run(args: &[String]) -> i32 {
     if args.len() < 2 {
         eprintln!("Usage: scar-ctl run <build|bg|interactive> <command> [args...]");
         return 2;
     }
     let slice = &args[0];
-    let Some(ipc_prefix) = run_ipc_command(slice) else {
+    let (Some(ipc_prefix), Some(cg_slice), Some(sd_user_slice)) = (
+        run_ipc_command(slice),
+        slice_name_for_arg(slice),
+        systemd_user_slice_for_arg(slice),
+    ) else {
         eprintln!("[scar-ctl] ERROR: unknown slice '{slice}'. Expected: build | bg | interactive");
         return 2;
     };
     let pid = process::id();
-    if let Err(e) = send_init_ipc(&format!("{ipc_prefix} {pid}")) {
-        eprintln!("[scar-ctl] WARN: failed attaching to slice '{slice}': {e}");
+    if is_init_sock_present() {
+        if let Err(e) = send_init_ipc(&format!("{ipc_prefix} {pid}")) {
+            eprintln!("[scar-ctl] WARN: failed attaching to slice '{slice}': {e}");
+        }
+    } else if unsafe { libc::geteuid() } == 0 {
+        if let Err(e) = ensure_standalone_slices() {
+            eprintln!("[scar-ctl] WARN: standalone cgroup setup: {e}");
+        } else {
+            let procs = slice_dir_for_name(cg_slice).join("cgroup.procs");
+            if let Err(e) = fs::write(&procs, pid.to_string()) {
+                eprintln!("[scar-ctl] WARN: attach {cg_slice}: {e}");
+            } else if let (Ok(fd), Ok(meta)) = (
+                bpf_obj_get(PIN_CGROUP_TIER_MAP),
+                fs::metadata(slice_dir_for_name(cg_slice)),
+            ) {
+                let cgid = meta.ino();
+                let tier = slice_tier_for_name(cg_slice);
+                let _ = bpf_map_update(&fd, &cgid.to_ne_bytes(), &[tier]);
+            }
+        }
+    } else if is_systemd_present() && has_tool_in_path("systemd-run") {
+        let mut cmd = process::Command::new("systemd-run");
+        cmd.args([
+            "--user",
+            "--scope",
+            "--quiet",
+            &format!("--slice={sd_user_slice}"),
+            "--",
+        ])
+        .arg(&args[1])
+        .args(&args[2..]);
+        let err = cmd.exec();
+        eprintln!("[scar-ctl] WARN: systemd-run failed ({err}); falling back to direct exec");
     }
     let err = process::Command::new(&args[1]).args(&args[2..]).exec();
     eprintln!("[scar-ctl] ERROR: failed exec '{}': {err}", args[1]);
@@ -1209,6 +1487,7 @@ fn cmd_run(args: &[String]) -> i32 {
 }
 
 fn print_usage() {
+    eprintln!("scar-ctl {SCAR_CTL_VERSION} (S.C.A.A.R. OS sched_ext & cgroup control CLI)");
     eprintln!("Usage:");
     eprintln!("  scar-ctl status [--json]");
     eprintln!("  scar-ctl mode <auto|build-max|battery>");
@@ -1216,11 +1495,20 @@ fn print_usage() {
     eprintln!("  scar-ctl bench [--quick]");
     eprintln!("  scar-ctl audit [--json]");
     eprintln!("  scar-ctl run <build|bg|interactive> <command> [args...]");
+    eprintln!("  scar-ctl --version | --help");
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let code = match args.first().map(String::as_str) {
+        Some("--version") | Some("-V") => {
+            println!("scar-ctl {SCAR_CTL_VERSION}");
+            0
+        }
+        Some("--help") | Some("-h") => {
+            print_usage();
+            0
+        }
         Some("status") => cmd_status(args.get(1).map(String::as_str) == Some("--json")),
         Some("mode") => match args.get(1) {
             Some(m) => cmd_mode(m),
@@ -1317,5 +1605,17 @@ mod tests {
         assert!(!has_unprivileged_dev_user(
             "dev:x:0:0::/home/dev:/bin/bash\n"
         ));
+
+        assert_eq!(slice_name_for_arg("build"), Some("devbuild.slice"));
+        assert_eq!(slice_name_for_arg("bg"), Some("bgbrowser.slice"));
+        assert_eq!(slice_name_for_arg("interactive"), Some("interactive.slice"));
+        assert_eq!(
+            systemd_user_slice_for_arg("build"),
+            Some("scar-devbuild.slice")
+        );
+        assert_eq!(
+            systemd_user_slice_for_arg("bg"),
+            Some("scar-bgbrowser.slice")
+        );
     }
 }

@@ -1,0 +1,19 @@
+[Unit]
+Description=S.C.A.A.R. OS sched_ext eBPF CPU Scheduler (scx_scar)
+Documentation=https://github.com/gintama1018/S.C.A.A.R.---OS
+ConditionPathExists=/sys/kernel/sched_ext/state
+After=local-fs.target systemd-udev-settle.service
+Before=graphical.target
+Conflicts=scx.service scx_loader.service
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/scx_scar
+ExecStart=/usr/bin/scx_scar $SCX_SCAR_FLAGS
+Restart=on-failure
+RestartSec=1s
+LimitMEMLOCK=infinity
+Slice=system.slice
+
+[Install]
+WantedBy=multi-user.target

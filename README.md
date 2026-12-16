@@ -111,6 +111,25 @@ Defined in [scheduler/src/main.rs](scheduler/src/main.rs) and wrapper scripts un
 | `scar-ctl audit [--json]` (or `scar-audit`) | Runs 9 runtime checks (`scar-init` PID 1, `scx_scar`, BPF/`kptr`/`dmesg` sysctls, `nftables`, socket perms, `dev`+`userns`, host disks isolated, `zram0`) | [scheduler/src/main.rs](scheduler/src/main.rs), [scar-audit](rootfs-overlay/usr/local/bin/scar-audit) |
 | `scar-ctl run <build\|bg\|interactive> <cmd...>` | Attaches PID to requested slice via `SO_PEERCRED`-verified IPC before `exec` (`scar-build` wraps `run build`) | [scheduler/src/main.rs](scheduler/src/main.rs), [scar-build](rootfs-overlay/usr/local/bin/scar-build) |
 
+### Standalone Install on Existing Linux `6.12+` Distros (`scx_scar` + `scar-ctl`)
+
+Any `x86_64` distribution running Linux `6.12+` with `CONFIG_SCHED_CLASS_EXT=y` can run `scx_scar` and `scar-ctl` natively under `systemd` without flashing the full ISO. When `/run/scar-init.sock` is absent, `scar-ctl` switches automatically to `systemd-cgroup` mode (`cgroup.freeze` + `systemd-run --user` slice isolation), and `scx_scar` supports `--mode auto|build-max|battery`, `--stats`, and `scx_loader` profile flags:
+
+| Package Format | Target Distros | Install / Packaging Source |
+| :--- | :--- | :--- |
+| **AUR (`PKGBUILD`)** | Arch Linux, CachyOS, EndeavourOS | [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD), [PKGBUILD-git](packaging/arch/PKGBUILD-git), [PKGBUILD-bin](packaging/arch/PKGBUILD-bin) |
+| **`.deb` (`nFPM`)** | Ubuntu, Debian, Pop!_OS | `sudo apt install ./scx-scar_*.deb` ([packaging/nfpm/nfpm.yaml](packaging/nfpm/nfpm.yaml)) |
+| **`.rpm` (`nFPM`)** | Fedora, openSUSE | `sudo dnf install ./scx-scar-*.rpm` ([packaging/nfpm/nfpm.yaml](packaging/nfpm/nfpm.yaml)) |
+| **Static `.tar.gz`** | NixOS, Void, Gentoo, all `x86_64` Linux | Extract `scx-scar-*-linux-x86_64.tar.gz` and run `sudo ./install.sh` |
+
+Enable the bundled systemd unit ([scx_scar.service](packaging/systemd/scx_scar.service)) or integrate with `scx_loader` ([scx_loader.toml.example](packaging/systemd/scx_loader.toml.example)):
+
+```bash
+sudo systemctl enable --now scx_scar
+sudo scar-ctl status
+sudo scar-ctl mode build-max   # Freezes bgbrowser.slice; use `sudo scar-ctl mode auto` to unfreeze
+```
+
 ### Desktop Keybindings (`sway`)
 
 Extracted directly from [rootfs-overlay/home/dev/.config/sway/config](rootfs-overlay/home/dev/.config/sway/config) (`$mod` is `Mod1` / Left `Alt` so Windows hosts running QEMU do not intercept `Super` bindings):
@@ -266,7 +285,10 @@ bash scripts/build-initramfs.sh
 # 6. Produce hybrid BIOS+UEFI ISO (out/scar-os-amd64.iso) and out/SHA256SUMS
 bash scripts/make-iso.sh
 
-# 7. Run full automated BIOS (SeaBIOS) + UEFI (OVMF) QEMU verification suite
+# 7. Produce standalone .deb, .rpm, and .tar.gz packages (requires nfpm)
+bash scripts/build-packages.sh
+
+# 8. Run full automated BIOS (SeaBIOS) + UEFI (OVMF) QEMU verification suite
 bash scripts/smoke-test-qemu.sh out/scar-os-amd64.iso
 ```
 
@@ -287,7 +309,7 @@ bash scripts/smoke-test-qemu.sh out/scar-os-amd64.iso
 
 ### Next-Step Roadmap
 
-1. **Standalone scheduler packaging:** Package `scx_scar` (`vmlinux.h` BTF CO-RE loader + BPF object) and `scar-ctl` as installable `.deb`, Arch `PKGBUILD`, and `.rpm` packages for existing Ubuntu/Debian, Arch, and Fedora `6.12+` installations.
+1. **Standalone AUR publishing & distro testing:** Publish `scx-scar`, `scx-scar-bin`, and `scx-scar-git` PKGBUILDs to the Arch User Repository (`[TODO: link AUR URLs once published]`) and collect multi-distro latency reports from Ubuntu, Fedora, and Arch `6.12+` testers.
 2. **Bare-metal empirical report:** Run `scar-ctl bench` across real 4-8 GB laptops vs stock EEVDF kernels and publish hardware comparison traces.
 3. **UEFI Secure Boot signing & persistence:** Add MOK/`sbsigntool` signing and optional encrypted persistence partition discovery in `initramfs/init`.
 
@@ -299,13 +321,14 @@ bash scripts/smoke-test-qemu.sh out/scar-os-amd64.iso
 
 ```text
 .
-├── .github/workflows/       # CI pipeline: kernel, eBPF, rootfs, ISO, BIOS/UEFI QEMU tests, Releases
+├── .github/workflows/       # CI pipeline: kernel, eBPF, rootfs, ISO, standalone deb/rpm/tar, Releases
 ├── init/                    # Custom static Rust PID 1 daemon (scar-init)
 ├── initramfs/               # Early live-medium discovery & switch_root script
 ├── kernel/                  # Pinned Linux 6.12.122 checksum (version.env) and curated scar.config
+├── packaging/               # Standalone systemd unit, scx_loader example, nFPM deb/rpm spec, AUR PKGBUILDs
 ├── rootfs-overlay/          # Sway, Waybar, Mako, Foot, Fuzzel, nftables, sysctl, desktop scripts & .desktop files
 ├── scheduler/               # scx_scar sched_ext eBPF scheduler, libbpf loader, and scar-ctl CLI
-├── scripts/                 # Kernel, scheduler, debootstrap rootfs, initramfs, ISO, and QEMU smoke scripts
+├── scripts/                 # Kernel, scheduler, standalone package, debootstrap rootfs, ISO & QEMU scripts
 └── S.C.A.A.R.-OS-Blueprint/ # Initial engineering design specifications and defense docs
 ```
 

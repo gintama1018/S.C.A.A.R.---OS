@@ -102,6 +102,17 @@ jobs:
         with:
           targets: x86_64-unknown-linux-musl
 
+      - name: Setup Go & install nFPM (deb/rpm packager)
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Install nFPM CLI
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/nfpm" --version
+
       - name: Restore kernel source & ccache
         id: kernel-cache
         uses: actions/cache/restore@v4
@@ -149,6 +160,20 @@ jobs:
       - name: Build scx_scar (eBPF) & scar-ctl (CLI)
         run: bash scripts/build-scheduler.sh
 
+      - name: Build & verify standalone packages (.deb, .rpm, .tar.gz)
+        env:
+          SCAR_PKG_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || ((github.event_name == 'workflow_dispatch' && inputs.release_tag != '') && inputs.release_tag || '0.6.0') }}
+        run: |
+          chmod +x scripts/build-packages.sh packaging/scripts/*.sh
+          bash scripts/build-packages.sh
+          PKG_TMP="$(mktemp -d)"
+          tar -xzf out/packages/scx-scar-*-linux-x86_64.tar.gz -C "$PKG_TMP"
+          "$PKG_TMP"/scx-scar-*/bin/scx_scar --help >/dev/null
+          "$PKG_TMP"/scx-scar-*/bin/scx_scar --version
+          "$PKG_TMP"/scx-scar-*/bin/scar-ctl --version
+          "$PKG_TMP"/scx-scar-*/bin/scar-ctl --help >/dev/null
+          rm -rf "$PKG_TMP"
+
       - name: Build stripped debootstrap rootfs & SquashFS
         run: |
           mkdir -p work out
@@ -180,6 +205,10 @@ jobs:
             if [ -f out/SHA256SUMS ]; then
               echo "- **SHA-256:** \`$(cat out/SHA256SUMS)\`"
             fi
+            if [ -f out/packages/SHA256SUMS.packages ]; then
+              echo "- **Standalone Packages (.deb/.rpm/.tar.gz):**"
+              sed 's/^/  - /' out/packages/SHA256SUMS.packages
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload bootable ISO & metadata
@@ -191,6 +220,17 @@ jobs:
             out/SHA256SUMS
             out/kernel/kernel.release
             out/kernel/config
+          retention-days: 7
+
+      - name: Upload standalone distro packages (.deb, .rpm, .tar.gz)
+        uses: actions/upload-artifact@v4
+        with:
+          name: scx-scar-standalone-packages
+          path: |
+            out/packages/*.deb
+            out/packages/*.rpm
+            out/packages/*.tar.gz
+            out/packages/SHA256SUMS.packages
           retention-days: 7
 
       - name: Publish GitHub Release
@@ -220,18 +260,22 @@ jobs:
               ;;
           esac
 
-          cp out/kernel/kernel.release out/kernel.release
-          cp out/kernel/config out/scar-kernel.config
+          rm -rf out/release
+          mkdir -p out/release
+          cp out/scar-os-amd64.iso out/release/
+          cp out/kernel/kernel.release out/release/kernel.release
+          cp out/kernel/config out/release/scar-kernel.config
+          cp out/packages/*.deb out/packages/*.rpm out/packages/*.tar.gz out/release/
           (
-            cd out
-            sha256sum scar-os-amd64.iso kernel.release scar-kernel.config > SHA256SUMS
+            cd out/release
+            sha256sum * > SHA256SUMS
           )
 
           export TAG
-          export KREL="$(cat out/kernel.release 2>/dev/null || echo '6.12.122-gintama')"
-          export ISO_SIZE="$(du -h out/scar-os-amd64.iso | awk '{print $1}')"
+          export KREL="$(cat out/release/kernel.release 2>/dev/null || echo '6.12.122-gintama')"
+          export ISO_SIZE="$(du -h out/release/scar-os-amd64.iso | awk '{print $1}')"
           export SQUASH_SIZE="$(du -h out/rootfs.squashfs | awk '{print $1}')"
-          export SHA_ISO="$(awk '/scar-os-amd64\.iso$/ {print $1}' out/SHA256SUMS)"
+          export SHA_ISO="$(awk '/scar-os-amd64\.iso$/ {print $1}' out/release/SHA256SUMS)"
 
           python3 - <<'PY' > out/RELEASE_NOTES.md
           import os
@@ -245,38 +289,28 @@ jobs:
           body = textwrap.dedent(f"""
               ## S.C.A.A.R. OS `{tag}` -- Scheduler-Controlled Adaptive Runtime
 
-              Built and verified automatically in GitHub Actions across **BIOS (SeaBIOS)** and **UEFI (OVMF)** QEMU boot tests.
+              Built and verified automatically in GitHub Actions across **BIOS (SeaBIOS)** and **UEFI (OVMF)** QEMU boot tests, plus standalone `.deb`, `.rpm`, and `.tar.gz` scheduler packages for Linux 6.12+ distributions.
 
               ### Build Artifacts
-              - **ISO (`scar-os-amd64.iso`):** {iso_size}
-              - **Rootfs SquashFS (`zstd`):** {squash_size}
-              - **Kernel (`6.12` LTS):** `{krel}`
+              - **Live ISO (`scar-os-amd64.iso`):** {iso_size} (SquashFS `{squash_size}`, Kernel `{krel}`)
+              - **Standalone Packages:** `.deb` (Debian/Ubuntu/Pop!_OS), `.rpm` (Fedora/openSUSE), and static `.tar.gz`
               - **SHA-256 (`scar-os-amd64.iso`):** `{sha_iso}`
 
-              ### Quick Verification & Boot
+              ### Quick Start (Live ISO)
               ```bash
               sha256sum -c SHA256SUMS
               qemu-system-x86_64 -enable-kvm -cpu host -m 2048M -smp 4 -cdrom scar-os-amd64.iso -boot d -vga virtio
               ```
 
-              ```powershell
-              # Windows QEMU
-              qemu-system-x86_64.exe -m 2048M -smp 2 -cdrom scar-os-amd64.iso -boot d -vga virtio
-              ```
-
-              - **Live USB (`Linux`):** `sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync` (boot with UEFI Secure Boot disabled on real hardware).
-              - **Default Desktop:** User `dev` (password `scar`), timezone `Asia/Kolkata`, `PID 1: scar-init`, `sched_ext: scx_scar`.
-              - **Hotkeys:** `Alt+Return` terminal, `Alt+D` launcher, `Alt+F` Thunar files, `Alt+K` Galculator, `Alt+B` Chromium, `Alt+C` Settings, `Alt+P` Power menu, `Alt+N` Wi-Fi, `Alt+Shift+D` mode toggle.
+              ### Standalone Package Install (Linux 6.12+ Distros)
+              - **Debian / Ubuntu:** `sudo apt install ./scx-scar_*.deb && sudo systemctl enable --now scx_scar`
+              - **Fedora / openSUSE:** `sudo dnf install ./scx-scar-*.rpm && sudo systemctl enable --now scx_scar`
           """).lstrip()
           print(body, end="")
           PY
 
           if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" --repo "$GH_REPO" --clobber \
-              out/scar-os-amd64.iso \
-              out/SHA256SUMS \
-              out/kernel.release \
-              out/scar-kernel.config
+            gh release upload "$TAG" --repo "$GH_REPO" --clobber out/release/*
             gh release edit "$TAG" --repo "$GH_REPO" \
               --title "S.C.A.A.R. OS ${TAG}" \
               --notes-file out/RELEASE_NOTES.md
@@ -286,18 +320,12 @@ jobs:
                 --verify-tag \
                 --title "S.C.A.A.R. OS ${TAG}" \
                 --notes-file out/RELEASE_NOTES.md \
-                out/scar-os-amd64.iso \
-                out/SHA256SUMS \
-                out/kernel.release \
-                out/scar-kernel.config
+                out/release/*
             else
               gh release create "$TAG" --repo "$GH_REPO" \
                 --target "$TARGET_SHA" \
                 --title "S.C.A.A.R. OS ${TAG}" \
                 --notes-file out/RELEASE_NOTES.md \
-                out/scar-os-amd64.iso \
-                out/SHA256SUMS \
-                out/kernel.release \
-                out/scar-kernel.config
+                out/release/*
             fi
           fi

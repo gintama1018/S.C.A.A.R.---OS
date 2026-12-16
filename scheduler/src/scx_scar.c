@@ -2,10 +2,14 @@
 /*
  * S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime) — scx_scar loader
  * Opens, loads, pins, populates, and attaches the sched_ext eBPF scheduler.
+ * Supports both S.C.A.A.R. OS (scar-init) and standalone systemd distros.
  */
 
 #define _GNU_SOURCE
+#include <dirent.h>
 #include <errno.h>
+#include <getopt.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -24,7 +28,19 @@
 #include "common.h"
 #include "scx_scar.skel.h"
 
+#define SCX_SCAR_VERSION "0.6.0"
+
 static volatile sig_atomic_t g_exiting = 0;
+static bool g_verbose = false;
+
+struct cli_opts {
+    uint32_t mode;
+    uint64_t slice_interactive_ns;
+    uint64_t slice_devbuild_ns;
+    uint64_t slice_background_ns;
+    bool print_stats;
+    unsigned int stats_interval_s;
+};
 
 static void handle_signal(int sig)
 {
@@ -34,14 +50,66 @@ static void handle_signal(int sig)
 
 static int libbpf_print_cb(enum libbpf_print_level level, const char *fmt, va_list args)
 {
-    if (level == LIBBPF_DEBUG)
+    if (level == LIBBPF_DEBUG && !g_verbose)
         return 0;
     return vfprintf(stderr, fmt, args);
 }
 
-static int ensure_pin_dir(const char *path)
+static void print_help(const char *prog)
 {
-    if (mkdir(path, 0755) == 0 || errno == EEXIST)
+    printf("scx_scar %s -- S.C.A.A.R. OS sched_ext eBPF CPU scheduler\n\n"
+           "Usage: %s [OPTIONS]\n\n"
+           "Options:\n"
+           "  -m, --mode <auto|build-max|battery>  Scheduler profile (default: auto)\n"
+           "      --auto                           Alias for --mode auto\n"
+           "      --lowlatency                     Alias for --mode auto\n"
+           "      --build-max                      Alias for --mode build-max\n"
+           "      --battery | --powersave          Alias for --mode battery\n"
+           "      --slice-interactive-us <usec>    Interactive DSQ slice (default: 2000)\n"
+           "      --slice-devbuild-us <usec>       DevBuild DSQ slice (default: 10000)\n"
+           "      --slice-background-us <usec>     Background DSQ slice (default: 4000)\n"
+           "  -s, --stats                          Print live dispatch telemetry periodically\n"
+           "  -i, --interval <sec>                 Telemetry interval seconds (default: 5)\n"
+           "  -v, --verbose                        Enable debug libbpf output\n"
+           "  -V, --version                        Print version and exit\n"
+           "  -h, --help                           Show this help and exit\n",
+           SCX_SCAR_VERSION, prog);
+}
+
+static const char *mode_label(uint32_t mode)
+{
+    switch (mode) {
+    case SCAR_MODE_BUILD_MAX:
+        return "build-max";
+    case SCAR_MODE_BATTERY:
+        return "battery";
+    default:
+        return "auto";
+    }
+}
+
+static int parse_mode_str(const char *s, uint32_t *out)
+{
+    if (!s)
+        return -1;
+    if (strcmp(s, "auto") == 0 || strcmp(s, "lowlatency") == 0) {
+        *out = SCAR_MODE_AUTO;
+        return 0;
+    }
+    if (strcmp(s, "build-max") == 0 || strcmp(s, "buildmax") == 0) {
+        *out = SCAR_MODE_BUILD_MAX;
+        return 0;
+    }
+    if (strcmp(s, "battery") == 0 || strcmp(s, "powersave") == 0) {
+        *out = SCAR_MODE_BATTERY;
+        return 0;
+    }
+    return -1;
+}
+
+static int ensure_dir_mode(const char *path, mode_t mode)
+{
+    if (mkdir(path, mode) == 0 || errno == EEXIST)
         return 0;
     return -errno;
 }
@@ -53,40 +121,109 @@ static void unlink_if_exists(const char *path)
     }
 }
 
-static void populate_slice_tiers(int map_fd)
+static bool is_systemd_running(void)
+{
+    struct stat st;
+    return stat("/run/systemd/system", &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+static void ensure_standalone_cgroup_slices(void)
+{
+    const char *dirs[] = {
+        "/sys/fs/cgroup/interactive.slice",
+        "/sys/fs/cgroup/devbuild.slice",
+        "/sys/fs/cgroup/bgbrowser.slice",
+    };
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
+        (void)mkdir(dirs[i], 0755);
+    }
+}
+
+static void map_cgroup_path(int map_fd, const char *path, __u8 tier)
+{
+    struct stat st;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        __u64 cgid = (__u64)st.st_ino;
+        if (bpf_map_update_elem(map_fd, &cgid, &tier, BPF_ANY) != 0 && g_verbose) {
+            fprintf(stderr, "[scx_scar] WARN: failed seeding cgroup %s: %s\n",
+                    path, strerror(errno));
+        }
+    }
+}
+
+static void populate_slice_tiers(int map_fd, bool standalone_systemd)
 {
     struct {
         const char *path;
         __u8 tier;
     } slices[] = {
-        { "/sys/fs/cgroup/system.slice",      SCAR_TIER_INTERACTIVE },
-        { "/sys/fs/cgroup/interactive.slice", SCAR_TIER_INTERACTIVE },
-        { "/sys/fs/cgroup/devbuild.slice",    SCAR_TIER_DEVBUILD    },
-        { "/sys/fs/cgroup/bgbrowser.slice",   SCAR_TIER_BACKGROUND  },
+        { "/sys/fs/cgroup/interactive.slice",      SCAR_TIER_INTERACTIVE },
+        { "/sys/fs/cgroup/devbuild.slice",         SCAR_TIER_DEVBUILD    },
+        { "/sys/fs/cgroup/bgbrowser.slice",        SCAR_TIER_BACKGROUND  },
+        { "/sys/fs/cgroup/scar-interactive.slice", SCAR_TIER_INTERACTIVE },
+        { "/sys/fs/cgroup/scar-devbuild.slice",    SCAR_TIER_DEVBUILD    },
+        { "/sys/fs/cgroup/scar-bgbrowser.slice",   SCAR_TIER_BACKGROUND  },
     };
 
+    /* On S.C.A.A.R. OS (scar-init), system.slice stays interactive; on systemd desktops
+       system.slice hosts background OS daemons so leave it unmapped/background */
+    if (!standalone_systemd) {
+        map_cgroup_path(map_fd, "/sys/fs/cgroup/system.slice", SCAR_TIER_INTERACTIVE);
+    }
+
     for (size_t i = 0; i < sizeof(slices) / sizeof(slices[0]); i++) {
-        struct stat st;
-        if (stat(slices[i].path, &st) == 0) {
-            __u64 cgid = (__u64)st.st_ino;
-            __u8 tier = slices[i].tier;
-            if (bpf_map_update_elem(map_fd, &cgid, &tier, BPF_ANY) != 0) {
-                fprintf(stderr, "[scx_scar] WARN: failed seeding cgroup %s: %s\n",
-                        slices[i].path, strerror(errno));
-            }
+        map_cgroup_path(map_fd, slices[i].path, slices[i].tier);
+    }
+
+    /* Discover systemd --user scar-*.slice hierarchies under /sys/fs/cgroup/user.slice */
+    DIR *user_slice = opendir("/sys/fs/cgroup/user.slice");
+    if (!user_slice)
+        return;
+
+    struct dirent *ent;
+    while ((ent = readdir(user_slice)) != NULL) {
+        if (strncmp(ent->d_name, "user-", 5) != 0)
+            continue;
+        size_t nlen = strlen(ent->d_name);
+        if (nlen <= 11 || strcmp(ent->d_name + nlen - 6, ".slice") != 0)
+            continue;
+
+        char uid_buf[32];
+        size_t uid_len = nlen - 11;
+        if (uid_len >= sizeof(uid_buf))
+            continue;
+        memcpy(uid_buf, ent->d_name + 5, uid_len);
+        uid_buf[uid_len] = '\0';
+
+        char sub[PATH_MAX];
+        if (snprintf(sub, sizeof(sub),
+                     "/sys/fs/cgroup/user.slice/user-%s.slice/user@%s.service/scar-interactive.slice",
+                     uid_buf, uid_buf) < (int)sizeof(sub)) {
+            map_cgroup_path(map_fd, sub, SCAR_TIER_INTERACTIVE);
+        }
+        if (snprintf(sub, sizeof(sub),
+                     "/sys/fs/cgroup/user.slice/user-%s.slice/user@%s.service/scar-devbuild.slice",
+                     uid_buf, uid_buf) < (int)sizeof(sub)) {
+            map_cgroup_path(map_fd, sub, SCAR_TIER_DEVBUILD);
+        }
+        if (snprintf(sub, sizeof(sub),
+                     "/sys/fs/cgroup/user.slice/user-%s.slice/user@%s.service/scar-bgbrowser.slice",
+                     uid_buf, uid_buf) < (int)sizeof(sub)) {
+            map_cgroup_path(map_fd, sub, SCAR_TIER_BACKGROUND);
         }
     }
+    closedir(user_slice);
 }
 
-static int init_default_config(int cfg_fd)
+static int init_default_config(int cfg_fd, const struct cli_opts *opts)
 {
     __u32 key = 0;
     struct scar_config cfg = {
-        .mode = SCAR_MODE_AUTO,
+        .mode = opts->mode,
         .reserved = 0,
-        .slice_interactive_ns = SCAR_SLICE_INTERACTIVE_NS,
-        .slice_devbuild_ns = SCAR_SLICE_DEVBUILD_NS,
-        .slice_background_ns = SCAR_SLICE_BACKGROUND_NS,
+        .slice_interactive_ns = opts->slice_interactive_ns,
+        .slice_devbuild_ns = opts->slice_devbuild_ns,
+        .slice_background_ns = opts->slice_background_ns,
         .bg_starvation_ns = SCAR_BG_STARVATION_NS,
     };
     return bpf_map_update_elem(cfg_fd, &key, &cfg, BPF_ANY);
@@ -105,8 +242,141 @@ static bool is_sched_ext_enabled(void)
     return strncmp(buf, "enabled", 7) == 0;
 }
 
-int main(void)
+static void print_live_stats(int stats_fd, int nr_cpus)
 {
+    if (nr_cpus <= 0 || nr_cpus > SCAR_MAX_CPUS)
+        return;
+
+    struct scar_stats per_cpu[SCAR_MAX_CPUS];
+    memset(per_cpu, 0, sizeof(per_cpu));
+    __u32 key = 0;
+
+    if (bpf_map_lookup_elem(stats_fd, &key, per_cpu) != 0)
+        return;
+
+    uint64_t total_disp = 0, kicks = 0, inter = 0, build = 0, bg = 0, starve = 0;
+    for (int i = 0; i < nr_cpus; i++) {
+        total_disp += per_cpu[i].dispatch_total;
+        kicks += per_cpu[i].preempt_kicks;
+        inter += per_cpu[i].enq_interactive;
+        build += per_cpu[i].enq_devbuild;
+        bg += per_cpu[i].enq_background;
+        starve += per_cpu[i].anti_starve_dispatches;
+    }
+
+    printf("[scx_scar] disp=%llu kicks=%llu enq(i/b/bg)=%llu/%llu/%llu anti_starve=%llu\n",
+           (unsigned long long)total_disp,
+           (unsigned long long)kicks,
+           (unsigned long long)inter,
+           (unsigned long long)build,
+           (unsigned long long)bg,
+           (unsigned long long)starve);
+    fflush(stdout);
+}
+
+int main(int argc, char **argv)
+{
+    struct cli_opts opts = {
+        .mode = SCAR_MODE_AUTO,
+        .slice_interactive_ns = SCAR_SLICE_INTERACTIVE_NS,
+        .slice_devbuild_ns = SCAR_SLICE_DEVBUILD_NS,
+        .slice_background_ns = SCAR_SLICE_BACKGROUND_NS,
+        .print_stats = false,
+        .stats_interval_s = 5,
+    };
+
+    enum {
+        OPT_AUTO = 1000,
+        OPT_LOWLATENCY,
+        OPT_BUILD_MAX,
+        OPT_BATTERY,
+        OPT_POWERSAVE,
+        OPT_SLICE_INTER,
+        OPT_SLICE_DEVBUILD,
+        OPT_SLICE_BG,
+    };
+
+    static const struct option long_opts[] = {
+        { "mode",                 required_argument, 0, 'm' },
+        { "auto",                 no_argument,       0, OPT_AUTO },
+        { "lowlatency",           no_argument,       0, OPT_LOWLATENCY },
+        { "build-max",            no_argument,       0, OPT_BUILD_MAX },
+        { "battery",              no_argument,       0, OPT_BATTERY },
+        { "powersave",            no_argument,       0, OPT_POWERSAVE },
+        { "slice-interactive-us", required_argument, 0, OPT_SLICE_INTER },
+        { "slice-devbuild-us",    required_argument, 0, OPT_SLICE_DEVBUILD },
+        { "slice-background-us",  required_argument, 0, OPT_SLICE_BG },
+        { "stats",                no_argument,       0, 's' },
+        { "interval",             required_argument, 0, 'i' },
+        { "verbose",              no_argument,       0, 'v' },
+        { "version",              no_argument,       0, 'V' },
+        { "help",                 no_argument,       0, 'h' },
+        { 0, 0, 0, 0 }
+    };
+
+    int opt;
+    while ((opt = getopt_long(argc, argv, "m:si:vVh", long_opts, NULL)) != -1) {
+        switch (opt) {
+        case 'm':
+            if (parse_mode_str(optarg, &opts.mode) != 0) {
+                fprintf(stderr, "[scx_scar] ERROR: invalid mode '%s' (expected auto|build-max|battery)\n",
+                        optarg);
+                return 2;
+            }
+            break;
+        case OPT_AUTO:
+        case OPT_LOWLATENCY:
+            opts.mode = SCAR_MODE_AUTO;
+            break;
+        case OPT_BUILD_MAX:
+            opts.mode = SCAR_MODE_BUILD_MAX;
+            break;
+        case OPT_BATTERY:
+        case OPT_POWERSAVE:
+            opts.mode = SCAR_MODE_BATTERY;
+            break;
+        case OPT_SLICE_INTER: {
+            long long us = strtoll(optarg, NULL, 10);
+            if (us >= 200 && us <= 100000)
+                opts.slice_interactive_ns = (uint64_t)us * 1000ULL;
+            break;
+        }
+        case OPT_SLICE_DEVBUILD: {
+            long long us = strtoll(optarg, NULL, 10);
+            if (us >= 500 && us <= 200000)
+                opts.slice_devbuild_ns = (uint64_t)us * 1000ULL;
+            break;
+        }
+        case OPT_SLICE_BG: {
+            long long us = strtoll(optarg, NULL, 10);
+            if (us >= 500 && us <= 200000)
+                opts.slice_background_ns = (uint64_t)us * 1000ULL;
+            break;
+        }
+        case 's':
+            opts.print_stats = true;
+            break;
+        case 'i': {
+            long iv = strtol(optarg, NULL, 10);
+            if (iv >= 1 && iv <= 3600)
+                opts.stats_interval_s = (unsigned int)iv;
+            break;
+        }
+        case 'v':
+            g_verbose = true;
+            break;
+        case 'V':
+            printf("scx_scar %s\n", SCX_SCAR_VERSION);
+            return 0;
+        case 'h':
+            print_help(argv[0]);
+            return 0;
+        default:
+            print_help(argv[0]);
+            return 2;
+        }
+    }
+
     struct sigaction sa;
     struct rlimit rl = { RLIM_INFINITY, RLIM_INFINITY };
     struct scx_scar_bpf *skel = NULL;
@@ -123,10 +393,15 @@ int main(void)
     setrlimit(RLIMIT_MEMLOCK, &rl);
     libbpf_set_print(libbpf_print_cb);
 
-    if (ensure_pin_dir(SCAR_BPF_PIN_DIR) != 0) {
+    if (ensure_dir_mode(SCAR_BPF_PIN_DIR, 0755) != 0) {
         fprintf(stderr, "[scx_scar] ERROR: mkdir %s failed: %s\n",
                 SCAR_BPF_PIN_DIR, strerror(errno));
         return 1;
+    }
+
+    bool standalone = is_systemd_running();
+    if (standalone) {
+        ensure_standalone_cgroup_slices();
     }
 
     unlink_if_exists(SCAR_PIN_CGROUP_TIER);
@@ -144,12 +419,14 @@ int main(void)
         goto cleanup;
     }
 
-    if (init_default_config(bpf_map__fd(skel->maps.scar_cfg)) != 0) {
+    if (init_default_config(bpf_map__fd(skel->maps.scar_cfg), &opts) != 0) {
         fprintf(stderr, "[scx_scar] ERROR: failed to initialize scar_cfg: %s\n", strerror(errno));
         goto cleanup;
     }
 
-    populate_slice_tiers(bpf_map__fd(skel->maps.cgroup_tier_map));
+    int tier_fd = bpf_map__fd(skel->maps.cgroup_tier_map);
+    int stats_fd = bpf_map__fd(skel->maps.scar_stats);
+    populate_slice_tiers(tier_fd, standalone);
 
     if (bpf_map__pin(skel->maps.cgroup_tier_map, SCAR_PIN_CGROUP_TIER) != 0 ||
         bpf_map__pin(skel->maps.scar_cfg, SCAR_PIN_CFG) != 0 ||
@@ -172,15 +449,24 @@ int main(void)
         goto cleanup;
     }
 
-    printf("[scx_scar] Active sched_ext scheduler='scar' (timeout_ms=5000, pinned=%s)\n",
-           SCAR_BPF_PIN_DIR);
+    printf("[scx_scar] Active sched_ext scheduler='scar' mode=%s standalone=%s (timeout_ms=5000, pinned=%s)\n",
+           mode_label(opts.mode), standalone ? "systemd" : "scar-init", SCAR_BPF_PIN_DIR);
     fflush(stdout);
 
+    int nr_cpus = libbpf_num_possible_cpus();
+    unsigned int ticks = 0;
     while (!g_exiting) {
         sleep(1);
+        ticks++;
         if (!g_exiting && !is_sched_ext_enabled()) {
             fprintf(stderr, "[scx_scar] ERROR: sched_ext disabled externally (watchdog or SysRq+S); exiting\n");
             goto cleanup;
+        }
+        if (standalone && (ticks % 3U) == 0U) {
+            populate_slice_tiers(tier_fd, true);
+        }
+        if (opts.print_stats && (ticks % opts.stats_interval_s) == 0U) {
+            print_live_stats(stats_fd, nr_cpus);
         }
     }
 
