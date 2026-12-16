@@ -99,14 +99,41 @@ fn execute_shutdown(sup: &mut Supervisor, action: ShutdownAction) -> ! {
     }
 }
 
-fn setup_dev_runtime_dir() {
-    let dir = "/run/user/1000";
+fn ensure_owned_dir(dir: &str, uid: u32, gid: u32, mode: libc::mode_t) {
     if fs::create_dir_all(dir).is_ok() {
         let cdir = CString::new(dir).expect("valid CString runtime dir");
         unsafe {
-            libc::chown(cdir.as_ptr(), 1000, 1000);
-            libc::chmod(cdir.as_ptr(), 0o700);
+            libc::chown(cdir.as_ptr(), uid, gid);
+            libc::chmod(cdir.as_ptr(), mode);
         }
+    }
+}
+
+fn lookup_passwd_ids(user: &str) -> Option<(u32, u32)> {
+    let contents = fs::read_to_string("/etc/passwd").ok()?;
+    for line in contents.lines() {
+        let mut fields = line.split(':');
+        let name = fields.next()?;
+        if name == user {
+            let _pw = fields.next()?;
+            let uid = fields.next()?.parse::<u32>().ok()?;
+            let gid = fields.next()?.parse::<u32>().ok()?;
+            return Some((uid, gid));
+        }
+    }
+    None
+}
+
+fn setup_dev_runtime_dir() {
+    let (uid, gid) = lookup_passwd_ids("dev").unwrap_or((1000, 1000));
+    ensure_owned_dir("/run/user/1000", uid, gid, 0o700);
+}
+
+fn setup_chrony_runtime_dir() {
+    if let Some((uid, gid)) = lookup_passwd_ids("_chrony") {
+        ensure_owned_dir("/run/chrony", uid, gid, 0o750);
+    } else {
+        let _ = fs::create_dir_all("/run/chrony");
     }
 }
 
@@ -114,7 +141,7 @@ fn wait_for_path(path: &str, timeout_ms: u64) {
     if !Path::new(path).exists() {
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         while Instant::now() < deadline && !Path::new(path).exists() {
-            std::thread::sleep(Duration::from_millis(25));
+            std::thread::sleep(Duration::from_millis(10));
         }
     }
 }
@@ -134,8 +161,9 @@ fn trigger_udev_coldplug() {
     let _ = std::process::Command::new(udevadm)
         .args(["trigger", "--type=devices", "--action=add"])
         .status();
+    // Cap settle at 1s so non-blocking virtual devices cannot stall userspace boot.
     let _ = std::process::Command::new(udevadm)
-        .args(["settle", "--timeout=3"])
+        .args(["settle", "--timeout=1"])
         .status();
 }
 
@@ -167,7 +195,7 @@ fn wait_for_scx_ready() -> bool {
         if enabled && synced {
             return true;
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(15));
     }
     false
 }
@@ -184,7 +212,7 @@ fn run_pid1() -> ! {
     let _ = fs::create_dir_all("/run/dbus");
     let _ = fs::create_dir_all("/run/udev");
     let _ = fs::create_dir_all("/run/NetworkManager");
-    let _ = fs::create_dir_all("/run/chrony");
+    setup_chrony_runtime_dir();
     setup_dev_runtime_dir();
     sysctl::apply_sysctl_dir("/etc/sysctl.d");
     zram::setup_zram();
@@ -196,11 +224,10 @@ fn run_pid1() -> ! {
     let listener = ipc::bind_control_socket();
     let mut sup = Supervisor::new();
 
-    // Start udevd early so hardware modules (GPU, Wi-Fi, input) & /run/udev populate
+    // Overlap scx_scar BPF load/verification with udev coldplug so hardware modules and sched_ext come up concurrently.
     sup.spawn_named("udevd");
-    trigger_udev_coldplug();
-
     sup.spawn_named("scx_scar");
+    trigger_udev_coldplug();
     let mut tiers_synced = wait_for_scx_ready();
 
     sup.spawn_named("dbus");
@@ -258,7 +285,7 @@ fn run_pid1() -> ! {
                 tiers_synced = true;
             }
         }
-        if last_reconcile.elapsed() >= Duration::from_secs(2) {
+        if last_reconcile.elapsed() >= Duration::from_secs(3) {
             cgroups::reconcile_task_cgroups();
             last_reconcile = Instant::now();
         }

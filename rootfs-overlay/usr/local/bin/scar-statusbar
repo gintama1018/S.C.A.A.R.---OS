@@ -1,27 +1,2 @@
 #!/bin/sh
-set -eu
-
-status_json="$(scar-ctl status --json 2>/dev/null || true)"
-[ -n "$status_json" ] || status_json='{"state":"unknown","ops":"none","mode":"unknown"}'
-mode="$(printf '%s' "$status_json" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
-ops="$(printf '%s' "$status_json" | sed -n 's/.*"ops":"\([^"]*\)".*/\1/p')"
-[ -n "$mode" ] || mode="unknown"
-[ -n "$ops" ] || ops="none"
-
-ram_short="$(awk '/MemTotal:/ {t=$2} /MemAvailable:/ {a=$2} END {printf "%dM", (t-a)/1024}' /proc/meminfo 2>/dev/null || echo "?M")"
-
-zram_info="0M"
-if [ -r /sys/block/zram0/mm_stat ]; then
-  zram_info="$(awk '{orig=$1; comp=$2; if (comp>0) printf "%.0fM", orig/1048576; else print "0M"}' /sys/block/zram0/mm_stat 2>/dev/null || echo "on")"
-fi
-
-stats_out="$(scar-ctl stats 2>/dev/null || true)"
-dispatches="$(printf '%s\n' "$stats_out" | awk -F: '/dispatch_total/ {gsub(/ /, "", $2); print $2}')"
-kicks="$(printf '%s\n' "$stats_out" | awk -F: '/preempt_kicks/ {gsub(/ /, "", $2); print $2}')"
-[ -n "$dispatches" ] || dispatches="0"
-[ -n "$kicks" ] || kicks="0"
-
-text="SCAR[${ops}:${mode}] ${ram_short} z:${zram_info} d:${dispatches} k:${kicks}"
-tooltip="ops=${ops} mode=${mode} | RAM=${ram_short} | zram=${zram_info} | dispatches=${dispatches} | kicks=${kicks} (Alt+Shift+D or click)"
-
-printf '{"text":"%s","tooltip":"%s","class":"%s"}\n' "$text" "$tooltip" "$mode"
+exec scar-ctl bar "$@"

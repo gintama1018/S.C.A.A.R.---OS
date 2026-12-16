@@ -101,6 +101,10 @@ path-exclude=/usr/share/man/*
 path-exclude=/usr/share/info/*
 path-exclude=/usr/share/lintian/*
 path-exclude=/usr/share/linda/*
+path-exclude=/usr/share/help/*
+path-exclude=/usr/share/locale/*
+path-include=/usr/share/locale/en*
+path-include=/usr/share/locale/locale.alias
 EOF
 
 # Prevent maintainer scripts from starting services inside chroot
@@ -293,10 +297,15 @@ mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/ov
 mkdir -p "$ROOTFS_DIR/proc" "$ROOTFS_DIR/sys" "$ROOTFS_DIR/dev" "$ROOTFS_DIR/run" "$ROOTFS_DIR/tmp"
 chmod 1777 "$ROOTFS_DIR/tmp"
 
-echo "[scar-rootfs] Stripping apt caches, docs, manpages, and logs..."
+echo "[scar-rootfs] Stripping apt caches, docs, manpages, non-English locales, and logs..."
 rm -rf "$ROOTFS_DIR/var/cache/apt"/* "$ROOTFS_DIR/var/lib/apt/lists"/*
 rm -rf "$ROOTFS_DIR/usr/share/doc"/* "$ROOTFS_DIR/usr/share/man"/* "$ROOTFS_DIR/usr/share/info"/*
 rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
+rm -rf "$ROOTFS_DIR/usr/share/help"/*
+if [ -d "$ROOTFS_DIR/usr/share/locale" ]; then
+  find "$ROOTFS_DIR/usr/share/locale" -mindepth 1 -maxdepth 1 \
+    ! -name 'en*' ! -name 'locale.alias' -exec rm -rf {} + 2>/dev/null || true
+fi
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
@@ -327,7 +336,7 @@ grep -qx "${SCAR_TZ}" "$ROOTFS_DIR/etc/timezone" || true
 OUT_SQUASHFS="$OUT_DIR/rootfs.squashfs"
 echo "[scar-rootfs] Packing $OUT_SQUASHFS (zstd)..."
 rm -f "$OUT_SQUASHFS"
-mksquashfs "$ROOTFS_DIR" "$OUT_SQUASHFS" -comp zstd -Xcompression-level 19 -noappend
+mksquashfs "$ROOTFS_DIR" "$OUT_SQUASHFS" -comp zstd -b 262144 -Xcompression-level 19 -noappend
 
 ls -lh "$OUT_SQUASHFS"
 rm -rf "$ROOTFS_DIR"

@@ -1432,6 +1432,63 @@ fn systemd_user_slice_for_arg(slice: &str) -> Option<&'static str> {
     }
 }
 
+fn read_zram0_orig_mib() -> u64 {
+    let Ok(text) = fs::read_to_string("/sys/block/zram0/mm_stat") else {
+        return 0;
+    };
+    let mut cols = text.split_whitespace();
+    let orig = cols.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    let comp = cols.next().and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+    if comp > 0 {
+        orig / (1024 * 1024)
+    } else {
+        0
+    }
+}
+
+fn format_bar_json(
+    ops: &str,
+    mode: &str,
+    ram_used_mib: u64,
+    zram_mib: u64,
+    dispatches: u64,
+    kicks: u64,
+) -> String {
+    let text = format!("SCAR[{ops}:{mode}] {ram_used_mib}M z:{zram_mib}M d:{dispatches} k:{kicks}");
+    let tooltip = format!(
+        "ops={ops} mode={mode} | RAM={ram_used_mib}M | zram={zram_mib}M | dispatches={dispatches} | kicks={kicks} (Alt+Shift+D or click)"
+    );
+    format!(
+        "{{\"text\":\"{}\",\"tooltip\":\"{}\",\"class\":\"{}\"}}",
+        json_escape(&text),
+        json_escape(&tooltip),
+        json_escape(mode)
+    )
+}
+
+fn cmd_bar() -> i32 {
+    let ops = read_trimmed("/sys/kernel/sched_ext/root/ops")
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "none".into());
+    let (mem_total_mib, mem_avail_mib) = read_meminfo_mib();
+    let ram_used_mib = mem_total_mib.saturating_sub(mem_avail_mib);
+    let zram_mib = read_zram0_orig_mib();
+
+    let (mode, st) = read_stats_any().unwrap_or_else(|_| ("unloaded".into(), ScarStats::default()));
+    println!(
+        "{}",
+        format_bar_json(
+            &ops,
+            &mode,
+            ram_used_mib,
+            zram_mib,
+            st.dispatch_total,
+            st.preempt_kicks
+        )
+    );
+    0
+}
+
 fn cmd_run(args: &[String]) -> i32 {
     if args.len() < 2 {
         eprintln!("Usage: scar-ctl run <build|bg|interactive> <command> [args...]");
@@ -1494,6 +1551,7 @@ fn print_usage() {
     eprintln!("  scar-ctl stats [--watch] [--interval <sec>] [--count <n>]");
     eprintln!("  scar-ctl bench [--quick]");
     eprintln!("  scar-ctl audit [--json]");
+    eprintln!("  scar-ctl bar");
     eprintln!("  scar-ctl run <build|bg|interactive> <command> [args...]");
     eprintln!("  scar-ctl --version | --help");
 }
@@ -1520,6 +1578,7 @@ fn main() {
         Some("stats") => cmd_stats(&args[1..]),
         Some("bench") => cmd_bench(&args[1..]),
         Some("audit") => cmd_audit(&args[1..]),
+        Some("bar") => cmd_bar(),
         Some("run") => cmd_run(&args[1..]),
         Some("--_burn-worker") => cmd_burn_worker(&args[1..]),
         _ => {
@@ -1617,5 +1676,9 @@ mod tests {
             systemd_user_slice_for_arg("bg"),
             Some("scar-bgbrowser.slice")
         );
+
+        let bar = format_bar_json("scar", "auto", 98, 4, 1200, 15);
+        assert!(bar.contains("\"text\":\"SCAR[scar:auto] 98M z:4M d:1200 k:15\""));
+        assert!(bar.contains("\"class\":\"auto\""));
     }
 }

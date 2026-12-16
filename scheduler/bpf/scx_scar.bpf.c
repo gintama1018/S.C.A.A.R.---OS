@@ -111,11 +111,20 @@ static __always_inline u8 classify_comm(struct task_struct *p)
 
     if (COMM_IS(comm, "cc1") ||
         COMM_IS(comm, "cc1plus") ||
+        COMM_IS(comm, "clang") ||
+        COMM_IS(comm, "clang++") ||
+        COMM_IS(comm, "gcc") ||
+        COMM_IS(comm, "g++") ||
+        COMM_IS(comm, "make") ||
+        COMM_IS(comm, "cmake") ||
+        COMM_IS(comm, "ninja") ||
         COMM_IS(comm, "rustc") ||
         COMM_IS(comm, "cargo") ||
         COMM_IS(comm, "node") ||
         COMM_IS(comm, "vite") ||
         COMM_IS(comm, "webpack") ||
+        COMM_IS(comm, "esbuild") ||
+        COMM_IS(comm, "tsc") ||
         COMM_IS(comm, "ld") ||
         COMM_IS(comm, "lld") ||
         COMM_IS(comm, "ld.lld")) {
@@ -129,6 +138,12 @@ static __always_inline u8 classify_comm(struct task_struct *p)
         COMM_IS(comm, "Hyprland") ||
         COMM_IS(comm, "wayfire") ||
         COMM_IS(comm, "river") ||
+        COMM_IS(comm, "waybar") ||
+        COMM_IS(comm, "fuzzel") ||
+        COMM_IS(comm, "mako") ||
+        COMM_IS(comm, "pipewire") ||
+        COMM_IS(comm, "wireplumber") ||
+        COMM_IS(comm, "pipewire-pulse") ||
         COMM_IS(comm, "foot") ||
         COMM_IS(comm, "kitty") ||
         COMM_IS(comm, "alacritty") ||
@@ -205,6 +220,8 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
     s32 prev_cpu = scx_bpf_task_cpu(p);
     u8 prev_tier = get_cpu_tier(prev_cpu);
     if (prev_tier > SCAR_TIER_INTERACTIVE) {
+        /* Clear cpu_tier_map before IPI so concurrent interactive wakeups target other busy CPUs */
+        set_cpu_tier(prev_cpu, SCAR_TIER_UNSET);
         scx_bpf_kick_cpu(prev_cpu, SCX_KICK_PREEMPT);
         if (st)
             st->preempt_kicks++;
@@ -219,6 +236,7 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
     bpf_for(cpu, 0, nr_cpus) {
         u8 t = get_cpu_tier(cpu);
         if (t > SCAR_TIER_INTERACTIVE) {
+            set_cpu_tier(cpu, SCAR_TIER_UNSET);
             scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
             if (st)
                 st->preempt_kicks++;
@@ -350,7 +368,7 @@ void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
         bg_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0 ? bpf_ktime_get_ns() : 0;
         if (st)
             st->dispatch_total++;
-    } else {
+    } else if (bg_queue_since_ns != 0) {
         bg_queue_since_ns = 0;
     }
 }

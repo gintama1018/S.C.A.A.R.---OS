@@ -153,6 +153,7 @@ pub fn is_devbuild_comm(comm: &str) -> bool {
             | "vite"
             | "webpack"
             | "esbuild"
+            | "tsc"
     )
 }
 
