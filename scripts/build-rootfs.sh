@@ -279,6 +279,13 @@ if [ -d "$ROOTFS_DIR/usr/local/bin" ]; then
   chmod 0755 "$ROOTFS_DIR/usr/local/bin"/* 2>/dev/null || true
   ln -sf /usr/local/bin/scar-chromium "$ROOTFS_DIR/usr/local/bin/dev-chromium"
   chown -h 0:0 "$ROOTFS_DIR/usr/local/bin/dev-chromium"
+  if [ -x "$ROOTFS_DIR/usr/bin/imv-wayland" ] && [ ! -e "$ROOTFS_DIR/usr/bin/imv" ]; then
+    ln -sf /usr/bin/imv-wayland "$ROOTFS_DIR/usr/local/bin/imv"
+    chown -h 0:0 "$ROOTFS_DIR/usr/local/bin/imv"
+  elif [ -x "$ROOTFS_DIR/usr/libexec/imv/imv" ] && [ ! -e "$ROOTFS_DIR/usr/bin/imv" ]; then
+    ln -sf /usr/libexec/imv/imv "$ROOTFS_DIR/usr/local/bin/imv"
+    chown -h 0:0 "$ROOTFS_DIR/usr/local/bin/imv"
+  fi
 fi
 
 # Mountpoints used during switch_root from initramfs
