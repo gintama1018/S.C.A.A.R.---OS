@@ -825,7 +825,7 @@ fn cmd_bench(args: &[String]) -> i32 {
     println!("sched_ext         : {ops} ({state})");
     println!("cpus_online       : {nr_cpus}");
     println!("memory_mib        : avail={mem_avail_mib} / total={mem_total_mib}");
-    if let Ok((mode, _)) = &before_stats {
+    if let Some((mode, _)) = &before_stats {
         println!("scar.mode         : {mode}");
     }
 
