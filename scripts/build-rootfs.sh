@@ -116,7 +116,7 @@ mount --bind /sys "$ROOTFS_DIR/sys"
 mount --bind /dev "$ROOTFS_DIR/dev"
 mount --bind /dev/pts "$ROOTFS_DIR/dev/pts"
 
-echo "[scar-rootfs] Installing Phase 3 core, Mesa/Vulkan, firmware, Wi-Fi, and Wayland packages..."
+echo "[scar-rootfs] Installing Phase 4 Chromium, dev toolchain, Mesa/Vulkan, firmware, Wi-Fi, audio, and Wayland packages..."
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get update
 chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   nftables \
@@ -128,6 +128,10 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   udev \
   dbus \
   sudo \
+  ca-certificates \
+  curl \
+  chrony \
+  openssh-client \
   libgl1-mesa-dri \
   libegl-mesa0 \
   libgbm1 \
@@ -148,8 +152,27 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   sway \
   waybar \
   foot \
+  fuzzel \
+  wl-clipboard \
+  brightnessctl \
+  grim \
+  slurp \
   fonts-dejavu-core \
-  alsa-utils
+  alsa-utils \
+  pipewire \
+  pipewire-alsa \
+  pipewire-pulse \
+  wireplumber \
+  chromium \
+  git \
+  build-essential \
+  cmake \
+  python3 \
+  nodejs \
+  npm \
+  ripgrep \
+  neovim \
+  tmux
 
 echo "[scar-rootfs] Creating unprivileged dev user and hardware groups..."
 chroot "$ROOTFS_DIR" /bin/sh -c '
@@ -226,6 +249,8 @@ if [ -d "$ROOTFS_DIR/home/dev" ]; then
 fi
 if [ -d "$ROOTFS_DIR/usr/local/bin" ]; then
   chmod 0755 "$ROOTFS_DIR/usr/local/bin"/* 2>/dev/null || true
+  ln -sf /usr/local/bin/scar-chromium "$ROOTFS_DIR/usr/local/bin/dev-chromium"
+  chown -h 0:0 "$ROOTFS_DIR/usr/local/bin/dev-chromium"
 fi
 
 # Mountpoints used during switch_root from initramfs
@@ -240,15 +265,25 @@ rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
-# Verify PID 1, sched_ext, Wayland/Mesa, and network protocol invariants before packing SquashFS
+# Verify PID 1, sched_ext, Wayland/Mesa, Chromium, toolchain, and network invariants
 test -x "$ROOTFS_DIR/sbin/scar-init"
 test -x "$ROOTFS_DIR/sbin/scx_scar"
 test -x "$ROOTFS_DIR/usr/bin/scar-ctl"
 test -x "$ROOTFS_DIR/usr/bin/sway"
 test -x "$ROOTFS_DIR/usr/bin/waybar"
 test -x "$ROOTFS_DIR/usr/bin/foot"
+test -x "$ROOTFS_DIR/usr/bin/fuzzel"
+test -x "$ROOTFS_DIR/usr/bin/chromium"
+test -x "$ROOTFS_DIR/usr/local/bin/scar-chromium"
+test -x "$ROOTFS_DIR/usr/local/bin/scar-build"
+test -x "$ROOTFS_DIR/usr/bin/gcc"
+test -x "$ROOTFS_DIR/usr/bin/git"
+test -x "$ROOTFS_DIR/usr/bin/node"
+test -x "$ROOTFS_DIR/usr/bin/nvim"
+test -x "$ROOTFS_DIR/usr/bin/rg"
 test -x "$ROOTFS_DIR/usr/sbin/seatd" || test -x "$ROOTFS_DIR/usr/bin/seatd"
 test -x "$ROOTFS_DIR/usr/sbin/NetworkManager"
+test -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"

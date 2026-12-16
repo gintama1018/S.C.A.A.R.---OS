@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=S.C.A.A.R. Chromium (Wayland)
+Comment=Hardware-accelerated sandboxed Chromium with RAM disk cache
+Exec=/usr/local/bin/scar-chromium %U
+Terminal=false
+Type=Application
+Icon=chromium
+Categories=Network;WebBrowser;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 3 ISO."""
+"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 4 ISO."""
 
 import argparse
 import os
@@ -111,7 +111,7 @@ def wait_for_exit_streaming(fd: int, proc: subprocess.Popen, timeout_s: float) -
 def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s: float) -> tuple[float, str]:
     cmd = [
         "qemu-system-x86_64",
-        "-m", "1024M",
+        "-m", "2048M",
         "-smp", "2",
         "-cdrom", iso_path,
         "-boot", "d",
@@ -166,7 +166,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             proc,
             [
                 r"Linux version .*?-gintama",
-                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 3\)",
+                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 4\)",
                 r"sched_ext: scar \(enabled\)",
                 r"scar-os:.*#",
             ],
@@ -197,6 +197,9 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("ctl_out=$(su -s /bin/sh dev -c 'scar-ctl status --json' 2>&1 || true); bar_out=$(/usr/local/bin/scar-statusbar 2>&1 || true); printf 'DEV_CTL=%s\\nSTATUSBAR=%s\\n' \"$ctl_out\" \"$bar_out\"; printf '%s' \"$ctl_out\" | grep -q '\"ops\":\"scar\"' && printf '%s' \"$bar_out\" | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK || printf 'P3_BAR_%s\\n' FAIL", [r"^P3_BAR_OK$", r"scar-os:.*#"]),
             ("ls /usr/lib/x86_64-linux-gnu/dri/*_dri.so >/dev/null && ls /lib/firmware/iwlwifi-* >/dev/null && printf 'P3_DRV_%s\\n' OK", [r"^P3_DRV_OK$", r"scar-os:.*#"]),
             ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; if pgrep -x sway >/dev/null; then printf 'WAYLAND_%s\\n' OK; else cat /tmp/sway.log 2>/dev/null || true; printf 'WAYLAND_%s\\n' FAIL; fi", [r"^WAYLAND_OK$", r"scar-os:.*#"]),
+            ("/usr/local/bin/scar-chromium --dry-run | grep -q -- '--ozone-platform=wayland' && /usr/local/bin/scar-chromium --dry-run | grep -q -- '--disk-cache-dir=/tmp/chrome-cache' && ! /usr/local/bin/scar-chromium --dry-run | grep -q -- '--no-sandbox' && su -s /bin/sh dev -c 'unshare -Ur true' && printf 'P4_CHROME_%s\\n' OK", [r"^P4_CHROME_OK$", r"scar-os:.*#"]),
+            ("printf '#include <stdio.h>\\nint main(void){puts(\"C_RUN_OK\");return 0;}\\n' > /tmp/p4.c && gcc /tmp/p4.c -o /tmp/p4 && /tmp/p4 | grep -qx 'C_RUN_OK' && node -e 'console.log(\"NODE_OK\")' | grep -qx 'NODE_OK' && command -v git cmake npm rg nvim tmux curl fuzzel wl-copy grim slurp brightnessctl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && printf 'P4_DEV_%s\\n' OK", [r"^P4_DEV_OK$", r"scar-os:.*#"]),
+            ("su -s /bin/sh dev -c '/usr/local/bin/scar-build cat /proc/self/cgroup' | grep -q 'devbuild\\.slice' && pgrep -x chronyd >/dev/null && { i=0; while [ $i -lt 10 ]; do pgrep -u dev -x pipewire >/dev/null && break; sleep 0.5; i=$((i+1)); done; pgrep -u dev -x pipewire >/dev/null; } && printf 'P4_SLICE_%s\\n' OK", [r"^P4_SLICE_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:

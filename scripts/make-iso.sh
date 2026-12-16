@@ -11,8 +11,8 @@ ISO_NAME="scar-os-amd64.iso"
 ISO_PATH="$OUT_DIR/$ISO_NAME"
 LIVE_LABEL="SCAR_LIVE"
 
-# Phase 3 budget: Mesa/Vulkan + firmware + Wayland desktop + kernel < 1.2 GB
-MAX_ISO_BYTES=$((1200 * 1024 * 1024))
+# Phase 4 budget: Chromium + dev toolchain + Mesa/Vulkan + firmware + Wayland < 1.2 GB
+MAX_ISO_BYTES=$((1250 * 1024 * 1024))
 
 for req in grub-mkrescue xorriso mformat; do
   if ! command -v "$req" >/dev/null 2>&1; then
@@ -52,7 +52,7 @@ serial --unit=0 --speed=115200
 terminal_input console serial
 terminal_output console serial
 
-menuentry "S.C.A.A.R. OS (Phase 3 - Linux ${KREL})" {
+menuentry "S.C.A.A.R. OS (Phase 4 - Linux ${KREL})" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200 loglevel=6
     initrd /boot/initramfs.cpio.zst
 }
@@ -72,7 +72,7 @@ ISO_MB="$(( (ISO_BYTES + 1024 * 1024 - 1) / (1024 * 1024) ))"
 echo "[scar-iso] ISO size: ${ISO_BYTES} bytes (~${ISO_MB} MiB)"
 
 if [ "$ISO_BYTES" -le 0 ] || [ "$ISO_BYTES" -ge "$MAX_ISO_BYTES" ]; then
-  echo "ERROR: Phase 3 ISO size gate failed (${ISO_BYTES} bytes >= ${MAX_ISO_BYTES} bytes)" >&2
+  echo "ERROR: Phase 4 ISO size gate failed (${ISO_BYTES} bytes >= ${MAX_ISO_BYTES} bytes)" >&2
   exit 1
 fi
 

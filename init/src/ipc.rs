@@ -1,5 +1,6 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
@@ -20,6 +21,14 @@ pub enum ControlCommand {
     SchedStatus,
     SchedStats,
     SetMode(String),
+    AttachBuild(u32),
+    AttachBgBrowser(u32),
+    AttachInteractive(u32),
+}
+
+fn parse_attach_pid(arg: &str) -> Option<u32> {
+    let pid = arg.trim().parse::<u32>().ok()?;
+    (pid > 1).then_some(pid)
 }
 
 pub fn parse_command(raw: &str) -> Option<ControlCommand> {
@@ -41,9 +50,34 @@ pub fn parse_command(raw: &str) -> Option<ControlCommand> {
                 if matches!(mode.as_str(), "auto" | "build-max" | "battery") {
                     return Some(ControlCommand::SetMode(mode));
                 }
+            } else if let Some(arg) = upper.strip_prefix("ATTACH_BUILD ") {
+                return parse_attach_pid(arg).map(ControlCommand::AttachBuild);
+            } else if let Some(arg) = upper.strip_prefix("ATTACH_BGBROWSER ") {
+                return parse_attach_pid(arg).map(ControlCommand::AttachBgBrowser);
+            } else if let Some(arg) = upper.strip_prefix("ATTACH_INTERACTIVE ") {
+                return parse_attach_pid(arg).map(ControlCommand::AttachInteractive);
             }
             None
         }
+    }
+}
+
+fn get_peer_uid(stream: &UnixStream) -> u32 {
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&mut cred as *mut libc::ucred) as *mut libc::c_void,
+            &mut len,
+        )
+    };
+    if rc == 0 {
+        cred.uid
+    } else {
+        u32::MAX
     }
 }
 
@@ -94,6 +128,7 @@ pub fn bind_control_socket() -> Option<UnixListener> {
 }
 
 pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<ControlCommand> {
+    let peer_uid = get_peer_uid(&stream);
     let mut line = String::new();
     let mut reader = BufReader::new(&stream);
     if reader.read_line(&mut line).is_err() {
@@ -164,6 +199,39 @@ pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<Con
                 }
             }
             Some(ControlCommand::SetMode(mode))
+        }
+        Some(ControlCommand::AttachBuild(pid)) => {
+            match cgroups::attach_pid_verified("devbuild.slice", pid, peer_uid) {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK pid={pid} attached devbuild.slice");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::AttachBuild(pid))
+        }
+        Some(ControlCommand::AttachBgBrowser(pid)) => {
+            match cgroups::attach_pid_verified("bgbrowser.slice", pid, peer_uid) {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK pid={pid} attached bgbrowser.slice");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::AttachBgBrowser(pid))
+        }
+        Some(ControlCommand::AttachInteractive(pid)) => {
+            match cgroups::attach_pid_verified("interactive.slice", pid, peer_uid) {
+                Ok(()) => {
+                    let _ = writeln!(stream, "OK pid={pid} attached interactive.slice");
+                }
+                Err(e) => {
+                    let _ = writeln!(stream, "ERR {e}");
+                }
+            }
+            Some(ControlCommand::AttachInteractive(pid))
         }
         Some(cmd @ (ControlCommand::Poweroff | ControlCommand::Reboot | ControlCommand::Halt)) => {
             let _ = writeln!(stream, "OK");
@@ -238,6 +306,20 @@ mod tests {
             parse_command("set_mode build-max"),
             Some(ControlCommand::SetMode("build-max".into()))
         );
+        assert_eq!(
+            parse_command("attach_build 1234"),
+            Some(ControlCommand::AttachBuild(1234))
+        );
+        assert_eq!(
+            parse_command("ATTACH_BGBROWSER 5678"),
+            Some(ControlCommand::AttachBgBrowser(5678))
+        );
+        assert_eq!(
+            parse_command("ATTACH_INTERACTIVE 99"),
+            Some(ControlCommand::AttachInteractive(99))
+        );
+        assert_eq!(parse_command("attach_build 1"), None);
+        assert_eq!(parse_command("attach_build abc"), None);
         assert_eq!(parse_command("set_mode invalid"), None);
         assert_eq!(parse_command("EXEC /bin/sh"), None);
     }

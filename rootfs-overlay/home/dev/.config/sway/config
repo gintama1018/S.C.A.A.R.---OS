@@ -1,6 +1,7 @@
-# S.C.A.A.R. OS Phase 3 Sway Compositor Config
+# S.C.A.A.R. OS Phase 4 Sway Compositor Config
 set $mod Mod4
 set $term foot
+set $menu fuzzel
 
 output * bg #0f1419 solid_color
 
@@ -20,11 +21,22 @@ input type:touchpad {
 
 # Core Developer Keybinds
 bindsym $mod+Return exec $term
+bindsym $mod+d exec $menu
+bindsym $mod+b exec /usr/local/bin/scar-chromium
 bindsym $mod+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym $mod+n exec $term -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
+bindsym $mod+Shift+s exec sh -c 'grim -g "$(slurp)" - | wl-copy'
+bindsym Print exec grim "/tmp/screenshot-$(date +%Y%m%d-%H%M%S).png"
 bindsym $mod+Shift+q kill
 bindsym $mod+Shift+r reload
 bindsym $mod+Shift+e exit
+
+# Laptop Hardware Function Keys
+bindsym XF86MonBrightnessUp exec brightnessctl set +5%
+bindsym XF86MonBrightnessDown exec brightnessctl set 5%-
+bindsym XF86AudioRaiseVolume exec wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+
+bindsym XF86AudioLowerVolume exec wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+bindsym XF86AudioMute exec wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
 
 # Focus & Workspace Navigation
 bindsym $mod+Left focus left
@@ -46,4 +58,5 @@ bar {
     swaybar_command waybar
 }
 
+exec /usr/local/bin/scar-audio-session
 exec $term

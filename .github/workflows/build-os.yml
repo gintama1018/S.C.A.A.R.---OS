@@ -104,7 +104,7 @@ jobs:
         if: always()
         run: |
           {
-            echo "### S.C.A.A.R. OS — Phase 3 Build Summary"
+            echo "### S.C.A.A.R. OS — Phase 4 Build Summary"
             if [ -f out/kernel/kernel.release ]; then
               echo "- **Kernel release:** \`$(cat out/kernel/kernel.release)\`"
             fi

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+LOG="/tmp/audio.log"
+: > "$LOG"
+
+pkill -x wireplumber 2>/dev/null || true
+pkill -x pipewire-pulse 2>/dev/null || true
+pkill -x pipewire 2>/dev/null || true
+
+if command -v pipewire >/dev/null 2>&1; then
+  pipewire >>"$LOG" 2>&1 &
+  sleep 0.3
+fi
+if command -v wireplumber >/dev/null 2>&1; then
+  wireplumber >>"$LOG" 2>&1 &
+fi
+if command -v pipewire-pulse >/dev/null 2>&1; then
+  pipewire-pulse >>"$LOG" 2>&1 &
+fi

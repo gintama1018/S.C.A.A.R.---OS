@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::fd::OwnedFd;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process;
 
@@ -447,11 +448,40 @@ fn cmd_stats() -> i32 {
     }
 }
 
+fn run_ipc_command(slice: &str) -> Option<&'static str> {
+    match slice {
+        "build" | "devbuild" => Some("ATTACH_BUILD"),
+        "bg" | "bgbrowser" => Some("ATTACH_BGBROWSER"),
+        "interactive" => Some("ATTACH_INTERACTIVE"),
+        _ => None,
+    }
+}
+
+fn cmd_run(args: &[String]) -> i32 {
+    if args.len() < 2 {
+        eprintln!("Usage: scar-ctl run <build|bg|interactive> <command> [args...]");
+        return 2;
+    }
+    let slice = &args[0];
+    let Some(ipc_prefix) = run_ipc_command(slice) else {
+        eprintln!("[scar-ctl] ERROR: unknown slice '{slice}'. Expected: build | bg | interactive");
+        return 2;
+    };
+    let pid = process::id();
+    if let Err(e) = send_init_ipc(&format!("{ipc_prefix} {pid}")) {
+        eprintln!("[scar-ctl] WARN: failed attaching to slice '{slice}': {e}");
+    }
+    let err = process::Command::new(&args[1]).args(&args[2..]).exec();
+    eprintln!("[scar-ctl] ERROR: failed exec '{}': {err}", args[1]);
+    127
+}
+
 fn print_usage() {
     eprintln!("Usage:");
     eprintln!("  scar-ctl status [--json]");
     eprintln!("  scar-ctl mode <auto|build-max|battery>");
     eprintln!("  scar-ctl stats");
+    eprintln!("  scar-ctl run <build|bg|interactive> <command> [args...]");
 }
 
 fn main() {
@@ -466,6 +496,7 @@ fn main() {
             }
         },
         Some("stats") => cmd_stats(),
+        Some("run") => cmd_run(&args[1..]),
         _ => {
             print_usage();
             2
@@ -491,6 +522,11 @@ mod tests {
         assert_eq!(config_for_mode("build-max").unwrap().mode, MODE_BUILD_MAX);
         assert_eq!(config_for_mode("battery").unwrap().mode, MODE_BATTERY);
         assert!(config_for_mode("turbo").is_err());
+
+        assert_eq!(run_ipc_command("build"), Some("ATTACH_BUILD"));
+        assert_eq!(run_ipc_command("bg"), Some("ATTACH_BGBROWSER"));
+        assert_eq!(run_ipc_command("interactive"), Some("ATTACH_INTERACTIVE"));
+        assert_eq!(run_ipc_command("other"), None);
 
         assert_eq!(std::mem::size_of::<ScarConfig>(), 40);
         assert_eq!(std::mem::size_of::<ScarStats>(), 72);

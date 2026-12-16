@@ -106,6 +106,95 @@ pub fn attach_pid_to_slice(slice: &str, pid: u32) {
     write_cg(&procs, &pid.to_string());
 }
 
+fn read_uid_from_status(status: &str) -> Option<u32> {
+    for line in status.lines() {
+        if let Some(rest) = line.strip_prefix("Uid:") {
+            return rest.split_whitespace().next()?.parse::<u32>().ok();
+        }
+    }
+    None
+}
+
+pub fn attach_pid_verified(slice: &str, pid: u32, peer_uid: u32) -> Result<(), String> {
+    if pid <= 1 {
+        return Err("refusing to move PID <= 1".into());
+    }
+    if peer_uid != 0 {
+        let status = fs::read_to_string(format!("/proc/{pid}/status"))
+            .map_err(|e| format!("read /proc/{pid}/status: {e}"))?;
+        let proc_uid =
+            read_uid_from_status(&status).ok_or_else(|| format!("missing Uid for PID {pid}"))?;
+        if proc_uid != peer_uid {
+            return Err(format!("permission denied for PID {pid}"));
+        }
+    }
+    let procs = Path::new(CGROUP_ROOT).join(slice).join("cgroup.procs");
+    fs::write(&procs, pid.to_string()).map_err(|e| format!("write {}: {e}", procs.display()))
+}
+
+pub fn is_devbuild_comm(comm: &str) -> bool {
+    matches!(
+        comm.trim(),
+        "cc1"
+            | "cc1plus"
+            | "gcc"
+            | "g++"
+            | "clang"
+            | "clang++"
+            | "make"
+            | "cmake"
+            | "ninja"
+            | "cargo"
+            | "rustc"
+            | "ld"
+            | "lld"
+            | "ld.lld"
+            | "npm"
+            | "vite"
+            | "webpack"
+            | "esbuild"
+    )
+}
+
+pub fn reconcile_task_cgroups() {
+    let Ok(procs) = fs::read_to_string("/sys/fs/cgroup/interactive.slice/cgroup.procs") else {
+        return;
+    };
+
+    let mut renderers = Vec::new();
+    for line in procs.lines().take(256) {
+        let Ok(pid) = line.trim().parse::<u32>() else {
+            continue;
+        };
+        if pid <= 1 {
+            continue;
+        }
+        let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) else {
+            continue;
+        };
+        let cname = comm.trim();
+        if is_devbuild_comm(cname) {
+            attach_pid_to_slice("devbuild.slice", pid);
+            continue;
+        }
+        if cname.starts_with("chrome") || cname.starts_with("chromium") {
+            if let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) {
+                if cmdline.windows(15).any(|w| w == b"--type=renderer") {
+                    renderers.push(pid);
+                }
+            }
+        }
+    }
+
+    if renderers.len() > 1 {
+        renderers.sort_unstable();
+        // Keep newest renderer in interactive.slice; place older background renderers in bgbrowser.slice
+        for &pid in &renderers[..renderers.len() - 1] {
+            attach_pid_to_slice("bgbrowser.slice", pid);
+        }
+    }
+}
+
 pub fn set_bg_freeze(freeze: bool) -> Result<(), String> {
     let freeze_path = Path::new(CGROUP_ROOT)
         .join("bgbrowser.slice")
@@ -130,5 +219,17 @@ mod tests {
         assert_eq!(large.interactive_low_bytes, 1024 * 1024 * 1024);
         assert_eq!(large.devbuild_high_bytes, 6 * 1024 * 1024 * 1024);
         assert_eq!(large.system_min_bytes, 128 * 1024 * 1024);
+    }
+
+    #[test]
+    fn identifies_devbuild_comms_and_proc_uid() {
+        assert!(is_devbuild_comm("cc1plus\n"));
+        assert!(is_devbuild_comm("cargo"));
+        assert!(is_devbuild_comm("webpack"));
+        assert!(!is_devbuild_comm("sway"));
+        assert!(!is_devbuild_comm("foot"));
+
+        let sample = "Name:\tmake\nUid:\t1000\t1000\t1000\t1000\n";
+        assert_eq!(read_uid_from_status(sample), Some(1000));
     }
 }

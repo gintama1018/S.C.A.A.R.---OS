@@ -177,6 +177,7 @@ fn run_pid1() -> ! {
     let _ = fs::create_dir_all("/run/dbus");
     let _ = fs::create_dir_all("/run/udev");
     let _ = fs::create_dir_all("/run/NetworkManager");
+    let _ = fs::create_dir_all("/run/chrony");
     setup_dev_runtime_dir();
     sysctl::apply_sysctl_dir("/etc/sysctl.d");
     zram::setup_zram();
@@ -221,7 +222,7 @@ fn run_pid1() -> ! {
 
     let banner = format!(
         "\n========================================================================\n\
-         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 3)\n\
+         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 4)\n\
          \x20 Team Gintama | PID 1: scar-init | Kernel: {krel}\n\
          \x20 sched_ext: {scx_ops} ({scx_state}) | Userspace init complete in {uptime}s\n\
          ========================================================================\n\n"
@@ -231,6 +232,7 @@ fn run_pid1() -> ! {
     sup.spawn_due_services();
 
     let mut shutdown: Option<ShutdownAction> = None;
+    let mut last_reconcile = Instant::now();
 
     while shutdown.is_none() {
         sup.spawn_due_services();
@@ -238,6 +240,10 @@ fn run_pid1() -> ! {
             if bpf::sync_cgroup_tier_map().is_ok() {
                 tiers_synced = true;
             }
+        }
+        if last_reconcile.elapsed() >= Duration::from_secs(2) {
+            cgroups::reconcile_task_cgroups();
+            last_reconcile = Instant::now();
         }
 
         let mut fds = Vec::new();

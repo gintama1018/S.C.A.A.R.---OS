@@ -97,6 +97,13 @@ impl Supervisor {
                 condition_dev: Some(nm_bin),
             },
             ServiceSpec {
+                name: "chronyd",
+                program: "/usr/sbin/chronyd",
+                args: &["-d"],
+                cgroup_slice: "system.slice",
+                condition_dev: Some("/usr/sbin/chronyd"),
+            },
+            ServiceSpec {
                 name: "getty-ttyS0",
                 program: agetty_bin,
                 args: &[

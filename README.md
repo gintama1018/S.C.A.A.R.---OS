@@ -137,7 +137,8 @@ Built as a static-PIE `x86_64-unknown-linux-musl` binary ([scheduler/src/main.rs
 - `scar-ctl status [--json]`: Reports `sched_ext.state`, `sched_ext.ops`, active `scar.mode`, slice timings, `bgbrowser.slice` freeze state, and `/run/scar-init.sock` connectivity.
 - `scar-ctl mode <auto|build-max|battery>`: Updates `/sys/fs/bpf/scar/scar_cfg` live and freezes `bgbrowser.slice` (`cgroup.freeze = 1`) in `build-max` mode (unfreezing in `auto` / `battery`).
 - `scar-ctl stats`: Aggregates per-CPU counters across `/sys/fs/bpf/scar/scar_stats`.
-- **Unprivileged Access:** When invoked by the desktop user `dev` (`EACCES` on pinned BPF maps), `scar-ctl` transparently routes allowlisted `SCHED_STATUS`, `SCHED_STATS`, and `SET_MODE <mode>` commands through `/run/scar-init.sock`.
+- `scar-ctl run <build|bg|interactive> <cmd...>`: Attaches the process to `devbuild.slice`, `bgbrowser.slice`, or `interactive.slice` via `/run/scar-init.sock` before `exec`ing the command (`/usr/local/bin/scar-build` wraps `scar-ctl run build`).
+- **Unprivileged Access:** When invoked by the desktop user `dev` (`EACCES` on pinned BPF maps), `scar-ctl` transparently routes allowlisted `SCHED_STATUS`, `SCHED_STATS`, `SET_MODE`, and `ATTACH_*` commands through `/run/scar-init.sock`.
 
 ---
 
@@ -150,7 +151,7 @@ Built as a static-PIE `x86_64-unknown-linux-musl` binary ([scheduler/src/main.rs
    - Mounts `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/shm`, `/run`, `/tmp` (`size=25%`), `/sys/fs/cgroup` (`cgroup2` with `nsdelegate`), and `/sys/fs/bpf` (`bpf`), creating `/run/user/1000` (`0700 dev:dev`), `/tmp/chrome-cache`, and `/tmp/build-cache`.
    - Applies [99-scar.conf](rootfs-overlay/etc/sysctl.d/99-scar.conf): `vm.swappiness=100`, `vm.page-cluster=0`, `vm.vfs_cache_pressure=50`, `vm.dirty_background_ratio=5`, `vm.dirty_ratio=10`, `fs.inotify.max_user_watches=524288`, `kernel.unprivileged_bpf_disabled=1`, `net.core.bpf_jit_harden=2`, `kernel.kptr_restrict=2`, `kernel.dmesg_restrict=1`.
    - Initializes `/dev/zram0` (`zstd` compression, 50% of physical RAM, `mkswap`, `swapon -p 100`).
-   - Triggers `systemd-udevd` + `udevadm trigger/settle` hardware coldplug (without `systemd` as PID 1), waits for `scx_scar` readiness and syncs `cgroup_tier_map`, then launches `dbus-daemon --system`, `seatd -g seat`, `NetworkManager --no-daemon`, dual console `agetty` (`ttyS0` as `root`, `tty1` as `dev`), reaps all zombies via `signalfd` (`SIGCHLD`), and executes clean `RB_POWER_OFF` / `RB_AUTOBOOT` / `RB_HALT_SYSTEM` shutdown sequences.
+   - Triggers `systemd-udevd` + `udevadm trigger/settle` hardware coldplug (without `systemd` as PID 1), waits for `scx_scar` readiness and syncs `cgroup_tier_map`, then launches `dbus-daemon --system`, `seatd -g seat`, `NetworkManager --no-daemon`, `chronyd -d`, dual console `agetty` (`ttyS0` as `root`, `tty1` as `dev`), reconciles compiler/background-renderer cgroup placement across `interactive.slice` -> `devbuild.slice` / `bgbrowser.slice`, reaps all zombies via `signalfd` (`SIGCHLD`), and executes clean shutdown sequences.
 
 ### `/run/scar-init.sock` Allowlisted IPC Commands
 
@@ -159,6 +160,7 @@ Socket permissions are `0660 root:scar`, permitting member `dev` to invoke allow
 - `STATUS`, `POWEROFF`, `REBOOT`, `HALT`
 - `FREEZE_BG`, `UNFREEZE_BG`, `SYNC_TIERS`
 - `SCHED_STATUS`, `SCHED_STATS`, `SET_MODE <auto|build-max|battery>`
+- `ATTACH_BUILD <pid>`, `ATTACH_BGBROWSER <pid>`, `ATTACH_INTERACTIVE <pid>` (verified via `SO_PEERCRED` UID ownership)
 
 ---
 
@@ -186,21 +188,25 @@ Configured at boot in [init/src/cgroups.rs](init/src/cgroups.rs) after enabling 
 
 ---
 
-## 8. Graphics, Wireless Firmware & Wayland Desktop
+## 8. Graphics, Browser, Dev Toolchain & Wayland Desktop
 
-- **Graphics & Video Stack:** Debian `bookworm` packages `libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`, `libdrm2`, and `fonts-dejavu-core`.
-- **Wireless & Networking:** `network-manager` (`nmtui`, `nmcli`), `wpasupplicant`, `wireless-tools`, `iw`, `rfkill`, plus `contrib non-free-firmware` packages `firmware-iwlwifi`, `firmware-realtek`, `firmware-atheros`, and `firmware-amd-graphics`.
-- **Compositor & Telemetry ([sway/config](rootfs-overlay/home/dev/.config/sway/config), [waybar/config](rootfs-overlay/home/dev/.config/waybar/config), [foot.ini](rootfs-overlay/home/dev/.config/foot/foot.ini)):**
+- **Graphics & Audio Stack:** Debian `bookworm` packages `libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`, `libdrm2`, `fonts-dejavu-core`, plus userspace `pipewire`, `pipewire-alsa`, `pipewire-pulse`, and `wireplumber` launched by [scar-audio-session](rootfs-overlay/usr/local/bin/scar-audio-session).
+- **Wireless & Time Sync:** `network-manager` (`nmtui`, `nmcli`), `wpasupplicant`, `wireless-tools`, `iw`, `rfkill`, `chrony`, plus `contrib non-free-firmware` packages `firmware-iwlwifi`, `firmware-realtek`, `firmware-atheros`, and `firmware-amd-graphics`.
+- **Chromium & Developer Toolchain:** Sandboxed `chromium` wrapped by [scar-chromium](rootfs-overlay/usr/local/bin/scar-chromium) (`dev-chromium` symlink; `--ozone-platform=wayland`, `--disk-cache-dir=/tmp/chrome-cache`, hardware GPU flags on Intel/AMD), `git`, `build-essential`, `cmake`, `python3`, `nodejs`, `npm`, `ripgrep`, `neovim`, `tmux`, `curl`, `openssh-client`, and `ca-certificates`.
+- **Compositor & Telemetry ([sway/config](rootfs-overlay/home/dev/.config/sway/config), [waybar/config](rootfs-overlay/home/dev/.config/waybar/config), [foot.ini](rootfs-overlay/home/dev/.config/foot/foot.ini), [fuzzel.ini](rootfs-overlay/home/dev/.config/fuzzel/fuzzel.ini)):**
   - `dev` autologins on `tty1`, configures `LIBSEAT_BACKEND=seatd` + `XDG_RUNTIME_DIR=/run/user/1000`, selects hardware GLES2 on Intel (`0x8086`) / AMD (`0x1002`) DRM devices or `WLR_RENDERER=pixman` + `WLR_NO_HARDWARE_CURSORS=1` on virtual QEMU DRM, and starts `dbus-run-session -- sway`.
   - Top `waybar` status bar polls [scar-statusbar](rootfs-overlay/usr/local/bin/scar-statusbar) every 2 seconds for live scheduler mode, RAM usage, `zram0` compression ratio, `dispatch_total`, and `preempt_kicks`, plus network, CPU, memory, battery, and clock modules.
 
 | Shortcut / Action | Command Executed | Effect |
 | :--- | :--- | :--- |
 | `Mod + Return` | `foot` | Opens Wayland terminal |
+| `Mod + D` | `fuzzel` | Opens Wayland application launcher |
+| `Mod + B` | `/usr/local/bin/scar-chromium` | Launches Wayland-native sandboxed Chromium (`/tmp/chrome-cache`) |
 | `Mod + Shift + D` (or click bar badge) | `/usr/local/bin/scar-toggle-mode` | Toggles `auto <-> build-max` (with `bgbrowser.slice` freeze/unfreeze) |
 | `Mod + N` | `foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui` | Opens NetworkManager Wi-Fi TUI |
-| `Mod + Shift + Q` | `kill` | Closes focused window |
-| `Mod + Shift + E` | `exit` | Exits Sway session |
+| `Mod + Shift + S` / `Print` | `grim` + `slurp` + `wl-copy` | Captures region to clipboard or full screen to `/tmp/` |
+| `XF86Brightness` / `XF86Audio*` | `brightnessctl` / `wpctl` | Hardware backlight and PipeWire volume control |
+| `Mod + Shift + Q` / `Mod + Shift + E` | `kill` / `exit` | Closes focused window or exits Sway session |
 
 ---
 
@@ -211,7 +217,7 @@ Every push to `main` or manual dispatch of [build-os.yml](.github/workflows/buil
 - Confirms kernel release ends with `-gintama` and `PID 1` (`ps -p 1 -o comm=`) is `scar-init`.
 - Verifies `/dev/zram0` swap, `cgroup2`, `bpffs`, `overlay`, all 4 cgroup slices, `/run/scar-init.sock`, `nftables` `policy drop;`, and absence of `/lib/systemd/systemd`.
 - Verifies `/sys/kernel/sched_ext/state == enabled`, `/sys/kernel/sched_ext/root/ops == scar`, `scar-ctl status`, live mode switching (`build-max` setting `bgbrowser.slice/cgroup.freeze == 1`, `battery`, `auto`), and `scar-ctl stats`.
-- Verifies dual consoles (`tty0` + `ttyS0` + `tty1`), `systemd-udevd`, `NetworkManager`, `dbus`, `seatd`, `/dev/dri/card0`, unprivileged `dev` `scar-ctl status --json`, `scar-statusbar`, Mesa `*_dri.so` + `iwlwifi` firmware, running `sway`, and clean `/sbin/poweroff` termination.
+- Verifies dual consoles (`tty0` + `ttyS0` + `tty1`), `systemd-udevd`, `NetworkManager`, `chronyd`, `pipewire`, `dbus`, `seatd`, `/dev/dri/card0`, unprivileged `dev` `scar-ctl status --json`, `scar-statusbar`, Mesa `*_dri.so` + `iwlwifi` firmware, running `sway`, `scar-chromium` Wayland/sandbox flags + unprivileged `unshare -Ur`, `gcc` + `node` execution, `scar-build` -> `devbuild.slice` cgroup placement, and clean `/sbin/poweroff` termination.
 
 Artifacts (`scar-os-amd64.iso`, `SHA256SUMS`, `kernel.release`, `config`) are uploaded as `scar-os-amd64-iso`.
 
@@ -286,11 +292,16 @@ sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 │   │   ├── nftables.conf          # Default-deny inbound firewall ruleset
 │   │   ├── sysctl.d/99-scar.conf  # VM, zram, inotify & BPF hardening sysctls
 │   │   └── NetworkManager/NetworkManager.conf
-│   ├── home/dev/                  # Unprivileged Wayland user session (sway, waybar, foot)
+│   ├── home/dev/                  # Unprivileged Wayland user session (sway, waybar, foot, fuzzel)
 │   ├── root/                      # Root serial shell environment
-│   └── usr/local/bin/
-│       ├── scar-statusbar         # Live telemetry JSON generator for Waybar
-│       └── scar-toggle-mode       # auto <-> build-max toggle helper
+│   ├── usr/local/bin/
+│   │   ├── scar-audio-session     # PipeWire + WirePlumber + pipewire-pulse session starter
+│   │   ├── scar-build             # Executes build commands inside devbuild.slice
+│   │   ├── scar-chromium          # Sandboxed Wayland Chromium + /tmp/chrome-cache wrapper
+│   │   ├── scar-statusbar         # Live telemetry JSON generator for Waybar
+│   │   └── scar-toggle-mode       # auto <-> build-max toggle helper
+│   └── usr/local/share/applications/
+│       └── scar-chromium.desktop  # Desktop launcher entry for fuzzel
 ├── scripts/
 │   ├── build-kernel.sh            # Kernel fetch, SHA-256 check, Kconfig merge & compile
 │   ├── build-scheduler.sh         # Kernel bpftool + vmlinux.h + BPF + libbpf + scar-ctl build
@@ -311,7 +322,7 @@ sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 | **Phase 0** | Cloud CI pipeline, Linux `6.12.122-gintama` kernel build, BusyBox initramfs boot | Complete (`phase0-green`) |
 | **Phase 1** | Custom static Rust `PID 1` (`scar-init`), `zram0`, `cgroups v2`, `nftables`, Debian `minbase` SquashFS | Complete (`phase1-green`) |
 | **Phase 2** | Custom in-kernel `sched_ext` eBPF scheduler (`scx_scar`), `vmlinux.h` CO-RE, `scar-ctl`, dual console | Complete (`phase2-green`) |
-| **Phase 3** | Mesa/Vulkan GPU stack, Wi-Fi firmware, `udev`, `dbus`, `seatd`, `NetworkManager`, `sway` + `waybar` + `foot` | Implemented (CI verification active) |
-| **Phase 4** | Native Wayland Chromium (`--ozone-platform=wayland`), full developer toolchain, slice placement hooks | Planned |
+| **Phase 3** | Mesa/Vulkan GPU stack, Wi-Fi firmware, `udev`, `dbus`, `seatd`, `NetworkManager`, `sway` + `waybar` + `foot` | Complete (`phase3-green`) |
+| **Phase 4** | Native Wayland Chromium, full dev toolchain, PipeWire/fuzzel/tools, automatic slice placement | Implemented (CI verification active) |
 | **Phase 5** | Automated reproducible compile/latency/memory benchmark suite vs baseline OSes & security audit | Planned |
 | **Phase 6** | Live hardware USB demo validation & release packaging | Planned |

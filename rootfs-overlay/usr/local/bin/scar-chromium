@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+
+mkdir -p /tmp/chrome-cache
+
+CHROMIUM_BIN=""
+for cand in /usr/bin/chromium /usr/bin/chromium-browser /usr/bin/google-chrome; do
+  if [ -x "$cand" ]; then
+    CHROMIUM_BIN="$cand"
+    break
+  fi
+done
+
+if [ -z "$CHROMIUM_BIN" ]; then
+  echo "[scar-chromium] ERROR: chromium binary not found." >&2
+  exit 1
+fi
+
+ARGS="
+  --ozone-platform=wayland
+  --enable-features=UseOzonePlatform,VaapiVideoDecoder,WaylandWindowDecorations
+  --disk-cache-dir=/tmp/chrome-cache
+  --no-first-run
+  --no-default-browser-check
+"
+
+if grep -qE '0x8086|0x1002' /sys/class/drm/card*/device/vendor 2>/dev/null; then
+  ARGS="$ARGS --enable-gpu-rasterization --enable-zero-copy"
+fi
+
+if [ "${1:-}" = "--dry-run" ]; then
+  printf 'bin=%s args=%s\n' "$CHROMIUM_BIN" "$(echo $ARGS)"
+  exit 0
+fi
+
+# shellcheck disable=SC2086
+exec "$CHROMIUM_BIN" $ARGS "$@"
