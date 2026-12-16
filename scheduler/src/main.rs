@@ -4,10 +4,13 @@ use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::fd::OwnedFd;
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
+use std::thread;
+use std::time::{Duration, Instant};
 
 const PIN_CFG_PATH: &str = "/sys/fs/bpf/scar/scar_cfg";
 const PIN_STATS_PATH: &str = "/sys/fs/bpf/scar/scar_stats";
@@ -414,37 +417,738 @@ fn cmd_mode(target_mode: &str) -> i32 {
     }
 }
 
-fn cmd_stats() -> i32 {
+fn parse_stats_kv(payload: &str) -> Result<(String, ScarStats), String> {
+    let trimmed = payload.strip_prefix("OK ").unwrap_or(payload).trim();
+    if trimmed.is_empty() {
+        return Err("empty SCHED_STATS payload".into());
+    }
+    let mut mode = String::from("unknown");
+    let mut st = ScarStats::default();
+    let mut seen = 0usize;
+
+    for tok in trimmed.split_whitespace() {
+        let Some((k, v)) = tok.split_once('=') else {
+            continue;
+        };
+        match k {
+            "mode" => {
+                mode = v.to_string();
+                seen += 1;
+            }
+            "enq_interactive" => {
+                st.enq_interactive = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "enq_devbuild" => {
+                st.enq_devbuild = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "enq_background" => {
+                st.enq_background = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "local_fastpath" => {
+                st.local_fastpath = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "preempt_kicks" => {
+                st.preempt_kicks = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "dispatch_total" => {
+                st.dispatch_total = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "anti_starve" => {
+                st.anti_starve_dispatches = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "exec_tag_devbuild" => {
+                st.exec_tagged_devbuild = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            "exec_tag_inter" => {
+                st.exec_tagged_interactive = v.parse::<u64>().unwrap_or(0);
+                seen += 1;
+            }
+            _ => {}
+        }
+    }
+
+    if seen == 0 {
+        return Err("malformed SCHED_STATS payload".into());
+    }
+    Ok((mode, st))
+}
+
+fn read_stats_any() -> Result<(String, ScarStats), String> {
     match read_stats() {
         Ok(st) => {
-            let cfg_mode = read_cfg().map(|c| mode_name(c.mode)).unwrap_or("unknown");
-            println!("mode              : {cfg_mode}");
-            println!("enq_interactive   : {}", st.enq_interactive);
-            println!("enq_devbuild      : {}", st.enq_devbuild);
-            println!("enq_background    : {}", st.enq_background);
-            println!("local_fastpath    : {}", st.local_fastpath);
-            println!("preempt_kicks     : {}", st.preempt_kicks);
-            println!("dispatch_total    : {}", st.dispatch_total);
-            println!("anti_starve       : {}", st.anti_starve_dispatches);
-            println!("exec_tag_devbuild : {}", st.exec_tagged_devbuild);
-            println!("exec_tag_inter    : {}", st.exec_tagged_interactive);
-            0
+            let mode = read_cfg()
+                .map(|c| mode_name(c.mode).to_string())
+                .unwrap_or_else(|_| "unknown".to_string());
+            Ok((mode, st))
         }
         Err(direct_err) => match send_init_ipc("SCHED_STATS") {
-            Ok(reply) => {
-                let payload = reply.strip_prefix("OK ").unwrap_or("");
-                for tok in payload.split_whitespace() {
-                    if let Some((k, v)) = tok.split_once('=') {
-                        println!("{k:<18}: {v}");
+            Ok(reply) => parse_stats_kv(&reply),
+            Err(_) => Err(direct_err),
+        },
+    }
+}
+
+fn cmd_stats(args: &[String]) -> i32 {
+    let mut watch = false;
+    let mut interval_secs: u64 = 1;
+    let mut count: Option<usize> = None;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--watch" => {
+                watch = true;
+                i += 1;
+            }
+            "--interval" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("[scar-ctl] ERROR: --interval requires a positive integer");
+                    return 2;
+                };
+                match val.parse::<u64>() {
+                    Ok(v) if v >= 1 => interval_secs = v,
+                    _ => {
+                        eprintln!("[scar-ctl] ERROR: invalid --interval '{val}'");
+                        return 2;
                     }
                 }
-                0
+                i += 2;
             }
-            Err(_) => {
-                eprintln!("[scar-ctl] ERROR: {direct_err}");
-                1
+            "--count" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("[scar-ctl] ERROR: --count requires a positive integer");
+                    return 2;
+                };
+                match val.parse::<usize>() {
+                    Ok(v) if v >= 1 => count = Some(v),
+                    _ => {
+                        eprintln!("[scar-ctl] ERROR: invalid --count '{val}'");
+                        return 2;
+                    }
+                }
+                i += 2;
             }
+            other => {
+                eprintln!("[scar-ctl] ERROR: unknown stats option '{other}'");
+                return 2;
+            }
+        }
+    }
+
+    if !watch {
+        match read_stats_any() {
+            Ok((cfg_mode, st)) => {
+                println!("mode              : {cfg_mode}");
+                println!("enq_interactive   : {}", st.enq_interactive);
+                println!("enq_devbuild      : {}", st.enq_devbuild);
+                println!("enq_background    : {}", st.enq_background);
+                println!("local_fastpath    : {}", st.local_fastpath);
+                println!("preempt_kicks     : {}", st.preempt_kicks);
+                println!("dispatch_total    : {}", st.dispatch_total);
+                println!("anti_starve       : {}", st.anti_starve_dispatches);
+                println!("exec_tag_devbuild : {}", st.exec_tagged_devbuild);
+                println!("exec_tag_inter    : {}", st.exec_tagged_interactive);
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("[scar-ctl] ERROR: {e}");
+                return 1;
+            }
+        }
+    }
+
+    let mut prev: Option<(ScarStats, Instant)> = None;
+    let mut sample = 0usize;
+    loop {
+        sample += 1;
+        let now = Instant::now();
+        let (mode, st) = match read_stats_any() {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("[scar-ctl] ERROR: {e}");
+                return 1;
+            }
+        };
+
+        let (disp_rate, kick_rate) = if let Some((p, t)) = prev {
+            let dt = now.duration_since(t).as_secs_f64().max(0.001);
+            let dd = st.dispatch_total.saturating_sub(p.dispatch_total) as f64 / dt;
+            let dk = st.preempt_kicks.saturating_sub(p.preempt_kicks) as f64 / dt;
+            (dd.round() as u64, dk.round() as u64)
+        } else {
+            (0, 0)
+        };
+
+        println!(
+            "[{sample}] mode={mode} dispatch_total={} (+{disp_rate}/s) preempt_kicks={} (+{kick_rate}/s) enq(i/b/bg)={}/{}/{} anti_starve={}",
+            st.dispatch_total,
+            st.preempt_kicks,
+            st.enq_interactive,
+            st.enq_devbuild,
+            st.enq_background,
+            st.anti_starve_dispatches
+        );
+        let _ = std::io::stdout().flush();
+
+        if let Some(limit) = count {
+            if sample >= limit {
+                break;
+            }
+        }
+        prev = Some((st, now));
+        thread::sleep(Duration::from_secs(interval_secs));
+    }
+    0
+}
+
+fn nr_online_cpus() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or_else(|_| {
+            read_trimmed("/sys/devices/system/cpu/online")
+                .map(|s| parse_possible_cpus_count(&s))
+                .unwrap_or(2)
+        })
+        .max(1)
+}
+
+fn cmd_burn_worker(args: &[String]) -> i32 {
+    let ms = args
+        .first()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(2000)
+        .clamp(100, 30_000);
+    let workers = nr_online_cpus();
+    let dur = Duration::from_millis(ms);
+
+    let mut handles = Vec::with_capacity(workers);
+    for seed in 0..workers {
+        handles.push(thread::spawn(move || {
+            let start = Instant::now();
+            let mut acc: u64 = (seed as u64).wrapping_add(1);
+            while start.elapsed() < dur {
+                for _ in 0..8192 {
+                    acc = acc.wrapping_mul(6364136223846793005).wrapping_add(1);
+                }
+                unsafe {
+                    std::ptr::read_volatile(&acc);
+                }
+            }
+        }));
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    0
+}
+
+fn compute_percentile_us(sorted_us: &[u64], pct: usize) -> u64 {
+    if sorted_us.is_empty() {
+        return 0;
+    }
+    if pct == 0 {
+        return sorted_us[0];
+    }
+    let rank = (sorted_us.len() * pct + 99) / 100;
+    let idx = rank.saturating_sub(1).min(sorted_us.len() - 1);
+    sorted_us[idx]
+}
+
+fn measure_wakeup_latency_us(samples: usize, sleep_ms: u64) -> (u64, u64, u64, u64, u64) {
+    let mut overshoots = Vec::with_capacity(samples);
+    let target = Duration::from_millis(sleep_ms);
+    for _ in 0..samples {
+        let t0 = Instant::now();
+        thread::sleep(target);
+        let elapsed = t0.elapsed();
+        let overshoot_us = elapsed.saturating_sub(target).as_micros() as u64;
+        overshoots.push(overshoot_us);
+    }
+    overshoots.sort_unstable();
+    let min_v = overshoots.first().copied().unwrap_or(0);
+    let p50 = compute_percentile_us(&overshoots, 50);
+    let p95 = compute_percentile_us(&overshoots, 95);
+    let p99 = compute_percentile_us(&overshoots, 99);
+    let max_v = overshoots.last().copied().unwrap_or(0);
+    (min_v, p50, p95, p99, max_v)
+}
+
+fn read_meminfo_mib() -> (u64, u64) {
+    let Ok(text) = fs::read_to_string("/proc/meminfo") else {
+        return (0, 0);
+    };
+    let mut total_kib = 0u64;
+    let mut avail_kib = 0u64;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            total_kib = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            avail_kib = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse::<u64>().ok())
+                .unwrap_or(0);
+        }
+    }
+    (total_kib / 1024, avail_kib / 1024)
+}
+
+fn run_c_build_microbench(exe_path: &Path, units: usize, jobs: usize) -> Result<u128, String> {
+    let pid = process::id();
+    let base = if Path::new("/tmp/build-cache").is_dir() {
+        PathBuf::from(format!("/tmp/build-cache/scar-bench-{pid}"))
+    } else {
+        PathBuf::from(format!("/tmp/scar-bench-{pid}"))
+    };
+    if base.exists() {
+        let _ = fs::remove_dir_all(&base);
+    }
+    fs::create_dir_all(&base).map_err(|e| format!("mkdir {}: {e}", base.display()))?;
+
+    let mut objs = Vec::with_capacity(units);
+    for idx in 0..units {
+        let c_path = base.join(format!("unit_{idx}.c"));
+        let code = format!(
+            "#include <stdint.h>\n\
+             uint64_t scar_bench_fn_{idx}(uint64_t x) {{\n\
+             \x20   uint64_t v = x ^ {idx}ULL;\n\
+             \x20   for (int i = 0; i < 64; i++) v = v * 6364136223846793005ULL + 1ULL;\n\
+             \x20   return v;\n\
+             }}\n"
+        );
+        fs::write(&c_path, code).map_err(|e| format!("write {}: {e}", c_path.display()))?;
+        objs.push(format!("unit_{idx}.o"));
+    }
+
+    let main_path = base.join("main.c");
+    let mut main_src = String::from("#include <stdint.h>\n");
+    for idx in 0..units {
+        main_src.push_str(&format!("uint64_t scar_bench_fn_{idx}(uint64_t x);\n"));
+    }
+    main_src.push_str("int main(void) {\n    uint64_t sum = 0;\n");
+    for idx in 0..units {
+        main_src.push_str(&format!("    sum ^= scar_bench_fn_{idx}({idx}ULL);\n"));
+    }
+    main_src.push_str("    return (sum == 0);\n}\n");
+    fs::write(&main_path, main_src).map_err(|e| format!("write main.c: {e}"))?;
+    objs.push("main.o".to_string());
+
+    let objs_str = objs.join(" ");
+    let makefile = format!(
+        "CC := gcc\nCFLAGS := -O2 -Wall\nOBJS := {objs_str}\n\n\
+         all: bench_app\n\n\
+         bench_app: $(OBJS)\n\
+         \t$(CC) $(CFLAGS) -o $@ $(OBJS)\n\n\
+         %.o: %.c\n\
+         \t$(CC) $(CFLAGS) -c $< -o $@\n"
+    );
+    fs::write(base.join("Makefile"), makefile).map_err(|e| format!("write Makefile: {e}"))?;
+
+    let start = Instant::now();
+    let status = process::Command::new(exe_path)
+        .args([
+            "run",
+            "build",
+            "make",
+            "-C",
+            &base.to_string_lossy(),
+            "-s",
+            &format!("-j{jobs}"),
+        ])
+        .status();
+    let elapsed_ms = start.elapsed().as_millis();
+    let _ = fs::remove_dir_all(&base);
+
+    match status {
+        Ok(s) if s.success() => Ok(elapsed_ms),
+        Ok(s) => Err(format!("make exited with status {:?}", s.code())),
+        Err(e) => Err(format!("failed launching make: {e}")),
+    }
+}
+
+fn has_tool_in_path(name: &str) -> bool {
+    let path_var = env::var_os("PATH").unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into());
+    for dir in env::split_paths(&path_var) {
+        let cand = dir.join(name);
+        if cand.is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+fn cmd_bench(args: &[String]) -> i32 {
+    let mut quick = false;
+    for arg in args {
+        match arg.as_str() {
+            "--quick" => quick = true,
+            other => {
+                eprintln!("[scar-ctl] ERROR: unknown bench option '{other}'");
+                return 2;
+            }
+        }
+    }
+
+    let krel = read_trimmed("/proc/sys/kernel/osrelease").unwrap_or_else(|| "unknown".into());
+    let state = read_trimmed("/sys/kernel/sched_ext/state").unwrap_or_else(|| "unavailable".into());
+    let ops = read_trimmed("/sys/kernel/sched_ext/root/ops").unwrap_or_else(|| "none".into());
+    let nr_cpus = nr_online_cpus();
+    let (mem_total_mib, mem_avail_mib) = read_meminfo_mib();
+
+    // Ensure benchmark controller stays in interactive.slice while load workers run in devbuild.slice
+    let _ = send_init_ipc(&format!("ATTACH_INTERACTIVE {}", process::id()));
+
+    let before_stats = read_stats_any().ok();
+    let samples = if quick { 60 } else { 200 };
+    let burn_ms = if quick { 1500 } else { 4000 };
+    let build_units = if quick { 6 } else { 24 };
+
+    println!("==================================================================");
+    println!(
+        "  S.C.A.A.R. OS Benchmark Suite ({})",
+        if quick { "quick" } else { "full" }
+    );
+    println!("==================================================================");
+    println!("kernel            : {krel}");
+    println!("sched_ext         : {ops} ({state})");
+    println!("cpus_online       : {nr_cpus}");
+    println!("memory_mib        : avail={mem_avail_mib} / total={mem_total_mib}");
+    if let Ok((mode, _)) = &before_stats {
+        println!("scar.mode         : {mode}");
+    }
+
+    let (imin, ip50, ip95, ip99, imax) = measure_wakeup_latency_us(samples, 2);
+    println!("\n[1] Interactive 2ms wakeup latency (idle, n={samples})");
+    println!("idle_min_us       : {imin}");
+    println!("idle_p50_us       : {ip50}");
+    println!("idle_p95_us       : {ip95}");
+    println!("idle_p99_us       : {ip99}");
+    println!("idle_max_us       : {imax}");
+
+    let exe = env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/bin/scar-ctl"));
+    let exe_str = exe.to_string_lossy().to_string();
+    let burn_arg = burn_ms.to_string();
+    let mut burn_child = match process::Command::new(&exe)
+        .args(["run", "build", &exe_str, "--_burn-worker", &burn_arg])
+        .spawn()
+    {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("[scar-ctl] WARN: failed spawning devbuild burn worker: {e}");
+            None
+        }
+    };
+
+    // Give burn threads a brief moment to saturate all CPUs before sampling wakeups
+    thread::sleep(Duration::from_millis(80));
+    let (lmin, lp50, lp95, lp99, lmax) = measure_wakeup_latency_us(samples, 2);
+
+    if let Some(ref mut child) = burn_child {
+        let _ = child.wait();
+    }
+
+    println!(
+        "\n[2] Interactive 2ms wakeup latency under {nr_cpus}-CPU devbuild.slice saturation (n={samples})"
+    );
+    println!("load_min_us       : {lmin}");
+    println!("load_p50_us       : {lp50}");
+    println!("load_p95_us       : {lp95}");
+    println!("wakeup_p99_us     : {lp99}");
+    println!("load_max_us       : {lmax}");
+
+    println!("\n[3] Parallel C build inside devbuild.slice ({build_units} units, -j{nr_cpus})");
+    if has_tool_in_path("gcc") && has_tool_in_path("make") {
+        match run_c_build_microbench(&exe, build_units, nr_cpus) {
+            Ok(ms) => println!("build_elapsed_ms  : {ms}"),
+            Err(e) => {
+                eprintln!("[scar-ctl] ERROR: build microbench failed: {e}");
+                return 1;
+            }
+        }
+    } else {
+        println!("build_elapsed_ms  : skipped (gcc/make unavailable)");
+    }
+
+    if let (Some((_, b)), Some((_, a))) = (before_stats, read_stats_any().ok()) {
+        println!("\n[4] sched_ext telemetry deltas during benchmark");
+        println!(
+            "delta_dispatches  : {}",
+            a.dispatch_total.saturating_sub(b.dispatch_total)
+        );
+        println!(
+            "delta_kicks       : {}",
+            a.preempt_kicks.saturating_sub(b.preempt_kicks)
+        );
+        println!(
+            "delta_anti_starve : {}",
+            a.anti_starve_dispatches
+                .saturating_sub(b.anti_starve_dispatches)
+        );
+    }
+
+    println!("==================================================================");
+    0
+}
+
+#[derive(Clone, Debug)]
+struct AuditCheck {
+    id: &'static str,
+    passed: bool,
+    detail: String,
+}
+
+fn is_disallowed_disk_mount(src: &str, target: &str) -> bool {
+    if target == "/live/medium" || target == "/live/rootfs" {
+        return false;
+    }
+    let prefixes = [
+        "/dev/nvme",
+        "/dev/sd",
+        "/dev/vd",
+        "/dev/hd",
+        "/dev/mmcblk",
+        "/dev/mapper/",
+        "/dev/dm-",
+    ];
+    prefixes.iter().any(|p| src.starts_with(p))
+}
+
+fn json_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' | '\r' => out.push(' '),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn cmd_audit(args: &[String]) -> i32 {
+    let mut json = false;
+    for arg in args {
+        match arg.as_str() {
+            "--json" => json = true,
+            other => {
+                eprintln!("[scar-ctl] ERROR: unknown audit option '{other}'");
+                return 2;
+            }
+        }
+    }
+
+    let mut checks = Vec::new();
+
+    // 1. PID 1 identity and absence of systemd
+    let pid1_comm = read_trimmed("/proc/1/comm").unwrap_or_else(|| "unknown".into());
+    let has_systemd_dir = Path::new("/run/systemd/system").exists();
+    checks.push(AuditCheck {
+        id: "pid1_scar_init",
+        passed: pid1_comm == "scar-init" && !has_systemd_dir,
+        detail: format!("pid1_comm={pid1_comm} systemd_run_dir={has_systemd_dir}"),
+    });
+
+    // 2. sched_ext attached with scx_scar
+    let scx_state =
+        read_trimmed("/sys/kernel/sched_ext/state").unwrap_or_else(|| "unavailable".into());
+    let scx_ops = read_trimmed("/sys/kernel/sched_ext/root/ops").unwrap_or_else(|| "none".into());
+    checks.push(AuditCheck {
+        id: "sched_ext_scar",
+        passed: scx_state == "enabled" && scx_ops == "scar",
+        detail: format!("state={scx_state} ops={scx_ops}"),
+    });
+
+    // 3. BPF sysctl hardening
+    let unpriv_bpf = read_trimmed("/proc/sys/kernel/unprivileged_bpf_disabled")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let bpf_harden = read_trimmed("/proc/sys/net/core/bpf_jit_harden")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    checks.push(AuditCheck {
+        id: "bpf_hardening",
+        passed: unpriv_bpf >= 1 && bpf_harden >= 1,
+        detail: format!("unprivileged_bpf_disabled={unpriv_bpf} bpf_jit_harden={bpf_harden}"),
+    });
+
+    // 4. Kernel pointer / dmesg restriction
+    let kptr = read_trimmed("/proc/sys/kernel/kptr_restrict")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    let dmesg = read_trimmed("/proc/sys/kernel/dmesg_restrict")
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
+    checks.push(AuditCheck {
+        id: "kernel_info_restrict",
+        passed: kptr >= 2 && dmesg >= 1,
+        detail: format!("kptr_restrict={kptr} dmesg_restrict={dmesg}"),
+    });
+
+    // 5. nftables default-drop inbound policy
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let (fw_ok, fw_detail) = if is_root {
+        match process::Command::new("nft")
+            .args(["list", "ruleset"])
+            .output()
+        {
+            Ok(out) if out.status.success() => {
+                let text = String::from_utf8_lossy(&out.stdout);
+                let ok = text.contains("scar_filter") && text.contains("policy drop;");
+                (
+                    ok,
+                    format!(
+                        "live nft ruleset scar_filter={}",
+                        text.contains("scar_filter")
+                    ),
+                )
+            }
+            Ok(out) => (
+                false,
+                format!(
+                    "nft exited {:?}: {}",
+                    out.status.code(),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                ),
+            ),
+            Err(e) => (false, format!("failed running nft: {e}")),
+        }
+    } else {
+        match fs::read_to_string("/etc/nftables.conf") {
+            Ok(text) => {
+                let ok = text.contains("scar_filter") && text.contains("policy drop;");
+                (ok, "verified /etc/nftables.conf (unprivileged user)".into())
+            }
+            Err(e) => (false, format!("cannot read /etc/nftables.conf: {e}")),
+        }
+    };
+    checks.push(AuditCheck {
+        id: "nftables_drop_policy",
+        passed: fw_ok,
+        detail: fw_detail,
+    });
+
+    // 6. Control socket privilege boundary
+    let sock_meta = fs::metadata(SCAR_INIT_SOCK);
+    let (sock_ok, sock_detail) = match sock_meta {
+        Ok(m) => {
+            let mode = m.permissions().mode() & 0o777;
+            let owner = m.uid();
+            (
+                owner == 0 && (mode == 0o660 || mode == 0o600),
+                format!("uid={owner} mode={mode:04o}"),
+            )
+        }
+        Err(e) => (false, format!("missing {SCAR_INIT_SOCK}: {e}")),
+    };
+    checks.push(AuditCheck {
+        id: "init_sock_boundary",
+        passed: sock_ok,
+        detail: sock_detail,
+    });
+
+    // 7. Unprivileged desktop user and user namespace sandbox support
+    let dev_exists = fs::read_to_string("/etc/passwd")
+        .map(|s| {
+            s.lines()
+                .any(|l| l.starts_with("dev:") && l.contains(":1000:1000:"))
+        })
+        .unwrap_or(false);
+    let max_userns = read_trimmed("/proc/sys/user/max_user_namespaces")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    checks.push(AuditCheck {
+        id: "unprivileged_dev_userns",
+        passed: dev_exists && max_userns > 0,
+        detail: format!("dev_uid1000={dev_exists} max_user_namespaces={max_userns}"),
+    });
+
+    // 8. Host internal storage isolation (must not mount host nvme/sd/vd outside /live/medium)
+    let mut bad_mounts = Vec::new();
+    let mounts_ok = if let Ok(mounts) = fs::read_to_string("/proc/mounts") {
+        for line in mounts.lines() {
+            let mut cols = line.split_whitespace();
+            let (Some(src), Some(target)) = (cols.next(), cols.next()) else {
+                continue;
+            };
+            if is_disallowed_disk_mount(src, target) {
+                bad_mounts.push(format!("{src}->{target}"));
+            }
+        }
+        bad_mounts.is_empty()
+    } else {
+        false
+    };
+    checks.push(AuditCheck {
+        id: "host_disks_isolated",
+        passed: mounts_ok,
+        detail: if bad_mounts.is_empty() {
+            "no host block partitions mounted".into()
+        } else {
+            format!("mounted={}", bad_mounts.join(","))
         },
+    });
+
+    // 9. zram0 swap active
+    let zram_blk = Path::new("/sys/block/zram0").exists();
+    let zram_swap = fs::read_to_string("/proc/swaps")
+        .map(|s| s.lines().any(|l| l.starts_with("/dev/zram0")))
+        .unwrap_or(false);
+    checks.push(AuditCheck {
+        id: "zram0_swap_active",
+        passed: zram_blk && zram_swap,
+        detail: format!("sys_block={zram_blk} proc_swaps={zram_swap}"),
+    });
+
+    let passed_count = checks.iter().filter(|c| c.passed).count();
+    let total_count = checks.len();
+    let all_ok = passed_count == total_count;
+
+    if json {
+        print!("{{\"passed\":{all_ok},\"score\":\"{passed_count}/{total_count}\",\"checks\":[");
+        for (idx, c) in checks.iter().enumerate() {
+            if idx > 0 {
+                print!(",");
+            }
+            print!(
+                "{{\"id\":\"{}\",\"passed\":{},\"detail\":\"{}\"}}",
+                c.id,
+                c.passed,
+                json_escape(&c.detail)
+            );
+        }
+        println!("]}}");
+    } else {
+        println!("S.C.A.A.R. OS Security & Runtime Audit");
+        println!("------------------------------------------------------------------");
+        for c in &checks {
+            let tag = if c.passed { "PASS" } else { "FAIL" };
+            println!("[{tag}] {:<24} {}", c.id, c.detail);
+        }
+        println!("------------------------------------------------------------------");
+        if all_ok {
+            println!("AUDIT_PASS: {passed_count}/{total_count} checks passed");
+        } else {
+            println!("AUDIT_FAIL: {passed_count}/{total_count} checks passed");
+        }
+    }
+
+    if all_ok {
+        0
+    } else {
+        1
     }
 }
 
@@ -480,7 +1184,9 @@ fn print_usage() {
     eprintln!("Usage:");
     eprintln!("  scar-ctl status [--json]");
     eprintln!("  scar-ctl mode <auto|build-max|battery>");
-    eprintln!("  scar-ctl stats");
+    eprintln!("  scar-ctl stats [--watch] [--interval <sec>] [--count <n>]");
+    eprintln!("  scar-ctl bench [--quick]");
+    eprintln!("  scar-ctl audit [--json]");
     eprintln!("  scar-ctl run <build|bg|interactive> <command> [args...]");
 }
 
@@ -495,8 +1201,11 @@ fn main() {
                 2
             }
         },
-        Some("stats") => cmd_stats(),
+        Some("stats") => cmd_stats(&args[1..]),
+        Some("bench") => cmd_bench(&args[1..]),
+        Some("audit") => cmd_audit(&args[1..]),
         Some("run") => cmd_run(&args[1..]),
+        Some("--_burn-worker") => cmd_burn_worker(&args[1..]),
         _ => {
             print_usage();
             2
@@ -532,5 +1241,43 @@ mod tests {
         assert_eq!(std::mem::size_of::<ScarStats>(), 72);
         assert_eq!(std::mem::size_of::<BpfAttrObj>(), 128);
         assert_eq!(std::mem::size_of::<BpfAttrElem>(), 128);
+    }
+
+    #[test]
+    fn computes_percentiles_and_parses_stats() {
+        let empty: [u64; 0] = [];
+        assert_eq!(compute_percentile_us(&empty, 99), 0);
+
+        let samples: Vec<u64> = (1..=100).collect();
+        assert_eq!(compute_percentile_us(&samples, 0), 1);
+        assert_eq!(compute_percentile_us(&samples, 50), 50);
+        assert_eq!(compute_percentile_us(&samples, 95), 95);
+        assert_eq!(compute_percentile_us(&samples, 99), 99);
+        assert_eq!(compute_percentile_us(&samples, 100), 100);
+
+        let kv = "OK mode=auto enq_interactive=12 enq_devbuild=34 enq_background=5 local_fastpath=9 preempt_kicks=7 dispatch_total=51 anti_starve=2 exec_tag_devbuild=3 exec_tag_inter=1";
+        let (mode, st) = parse_stats_kv(kv).unwrap();
+        assert_eq!(mode, "auto");
+        assert_eq!(st.enq_interactive, 12);
+        assert_eq!(st.enq_devbuild, 34);
+        assert_eq!(st.enq_background, 5);
+        assert_eq!(st.local_fastpath, 9);
+        assert_eq!(st.preempt_kicks, 7);
+        assert_eq!(st.dispatch_total, 51);
+        assert_eq!(st.anti_starve_dispatches, 2);
+        assert_eq!(st.exec_tagged_devbuild, 3);
+        assert_eq!(st.exec_tagged_interactive, 1);
+        assert!(parse_stats_kv("").is_err());
+    }
+
+    #[test]
+    fn detects_disallowed_host_disk_mounts() {
+        assert!(!is_disallowed_disk_mount("/dev/sr0", "/live/medium"));
+        assert!(!is_disallowed_disk_mount("/dev/sda1", "/live/medium"));
+        assert!(!is_disallowed_disk_mount("overlay", "/"));
+        assert!(!is_disallowed_disk_mount("tmpfs", "/run"));
+        assert!(is_disallowed_disk_mount("/dev/nvme0n1p3", "/mnt/win"));
+        assert!(is_disallowed_disk_mount("/dev/sda2", "/media/usb"));
+        assert!(is_disallowed_disk_mount("/dev/mapper/vg-root", "/host"));
     }
 }

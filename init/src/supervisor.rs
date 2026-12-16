@@ -188,7 +188,13 @@ impl Supervisor {
         }
     }
 
-    pub fn on_child_exit(&mut self, pid: u32, status: i32) {
+    pub fn is_service_running(&self, name: &str) -> bool {
+        self.services
+            .iter()
+            .any(|svc| svc.spec.name == name && svc.pid.is_some())
+    }
+
+    pub fn on_child_exit(&mut self, pid: u32, status: i32) -> Option<&'static str> {
         for svc in &mut self.services {
             if svc.pid == Some(pid) {
                 svc.pid = None;
@@ -203,9 +209,10 @@ impl Supervisor {
                     svc.backoff_secs = (svc.backoff_secs * 2).min(30);
                     svc.next_start = Some(Instant::now() + Duration::from_secs(wait));
                 }
-                break;
+                return Some(svc.spec.name);
             }
         }
+        None
     }
 
     pub fn next_backoff_ms(&self) -> i32 {

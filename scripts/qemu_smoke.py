@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.R. OS Phase 4 ISO."""
+"""Headless QEMU BIOS/UEFI boot smoke test for S.C.A.A.R. OS Phase 5 ISO."""
 
 import argparse
 import os
@@ -166,7 +166,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             proc,
             [
                 r"Linux version .*?-gintama",
-                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 4\)",
+                r"S\.C\.A\.A\.R\. OS - Scheduler-Controlled Adaptive Runtime \(Phase 5\)",
                 r"sched_ext: scar \(enabled\)",
                 r"scar-os:.*#",
             ],
@@ -178,34 +178,38 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
 
         # Commands use printf with %s so serial TTY echo cannot trigger false positives
         assertions = [
-            ("printf 'PID1=%s\\n' \"$(ps -p 1 -o comm=)\"", [r"^PID1=scar-init$", r"scar-os:.*#"]),
-            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama$", r"scar-os:.*#"]),
-            ("grep -q '/dev/zram0' /proc/swaps && printf 'ZRAM_%s\\n' SWAP_OK", [r"^ZRAM_SWAP_OK$", r"scar-os:.*#"]),
-            ("grep -q ' /sys/fs/cgroup cgroup2 ' /proc/mounts && grep -q ' /sys/fs/bpf bpf ' /proc/mounts && grep -q ' / overlay ' /proc/mounts && printf 'MOUNTS_%s\\n' OK", [r"^MOUNTS_OK$", r"scar-os:.*#"]),
-            ("test -d /sys/fs/cgroup/system.slice && test -d /sys/fs/cgroup/interactive.slice && test -d /sys/fs/cgroup/devbuild.slice && test -d /sys/fs/cgroup/bgbrowser.slice && printf 'CGROUP_%s\\n' SLICES_OK", [r"^CGROUP_SLICES_OK$", r"scar-os:.*#"]),
-            ("nft list ruleset | grep -q 'policy drop;' && printf 'NFT_%s\\n' DROP_OK", [r"^NFT_DROP_OK$", r"scar-os:.*#"]),
-            ("test -S /run/scar-init.sock && test -L /sbin/poweroff && printf 'SOCK_%s\\n' OK", [r"^SOCK_OK$", r"scar-os:.*#"]),
-            ("! test -e /lib/systemd/systemd && ! test -e /usr/lib/systemd/systemd && printf 'NOSYSTEMD_%s\\n' OK", [r"^NOSYSTEMD_OK$", r"scar-os:.*#"]),
-            ("printf 'SCX_STATE=%s\\n' \"$(cat /sys/kernel/sched_ext/state)\"", [r"^SCX_STATE=enabled$", r"scar-os:.*#"]),
-            ("printf 'SCX_OPS=%s\\n' \"$(cat /sys/kernel/sched_ext/root/ops)\"", [r"^SCX_OPS=scar$", r"scar-os:.*#"]),
-            ("scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: auto' && printf 'CTL_%s\\n' STATUS_OK", [r"^CTL_STATUS_OK$", r"scar-os:.*#"]),
-            ("scar-ctl mode build-max && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"1\" && scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: build-max' && printf 'CTL_%s\\n' BUILDMAX_OK", [r"^CTL_BUILDMAX_OK$", r"scar-os:.*#"]),
-            ("scar-ctl mode battery && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"0\" && scar-ctl mode auto && scar-ctl stats | grep -q 'dispatch_total' && printf 'CTL_%s\\n' MODES_OK", [r"^CTL_MODES_OK$", r"scar-os:.*#"]),
-            ("grep -q 'tty0' /proc/consoles && grep -q 'ttyS0' /proc/consoles && ps -eo tty= | grep -qE '^tty1[[:space:]]*$' && printf 'TTY_%s\\n' DUAL_OK", [r"^TTY_DUAL_OK$", r"scar-os:.*#"]),
-            ("id -u dev | grep -qx '1000' && test -S /run/dbus/system_bus_socket && test -S /run/seatd.sock && test -e /dev/dri/card0 && printf 'P3_ENV_%s\\n' OK", [r"^P3_ENV_OK$", r"scar-os:.*#"]),
-            ("pgrep -x systemd-udevd >/dev/null && pgrep -x NetworkManager >/dev/null && printf 'P3_SVC_%s\\n' OK", [r"^P3_SVC_OK$", r"scar-os:.*#"]),
-            ("ctl_out=$(su -s /bin/sh dev -c 'scar-ctl status --json' 2>&1 || true); bar_out=$(/usr/local/bin/scar-statusbar 2>&1 || true); printf 'DEV_CTL=%s\\nSTATUSBAR=%s\\n' \"$ctl_out\" \"$bar_out\"; printf '%s' \"$ctl_out\" | grep -q '\"ops\":\"scar\"' && printf '%s' \"$bar_out\" | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK || printf 'P3_BAR_%s\\n' FAIL", [r"^P3_BAR_OK$", r"scar-os:.*#"]),
-            ("ls /usr/lib/x86_64-linux-gnu/dri/*_dri.so >/dev/null && ls /lib/firmware/iwlwifi-* >/dev/null && printf 'P3_DRV_%s\\n' OK", [r"^P3_DRV_OK$", r"scar-os:.*#"]),
-            ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; if pgrep -x sway >/dev/null; then printf 'WAYLAND_%s\\n' OK; else cat /tmp/sway.log 2>/dev/null || true; printf 'WAYLAND_%s\\n' FAIL; fi", [r"^WAYLAND_OK$", r"scar-os:.*#"]),
-            ("/usr/local/bin/scar-chromium --dry-run | grep -q -- '--ozone-platform=wayland' && /usr/local/bin/scar-chromium --dry-run | grep -q -- '--disk-cache-dir=/tmp/chrome-cache' && ! /usr/local/bin/scar-chromium --dry-run | grep -q -- '--no-sandbox' && su -s /bin/sh dev -c 'unshare -Ur true' && printf 'P4_CHROME_%s\\n' OK", [r"^P4_CHROME_OK$", r"scar-os:.*#"]),
-            ("printf '#include <stdio.h>\\nint main(void){puts(\"C_RUN_OK\");return 0;}\\n' > /tmp/p4.c && gcc /tmp/p4.c -o /tmp/p4 && /tmp/p4 | grep -qx 'C_RUN_OK' && node -e 'console.log(\"NODE_OK\")' | grep -qx 'NODE_OK' && command -v git cmake npm rg nvim tmux curl fuzzel wl-copy grim slurp brightnessctl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && printf 'P4_DEV_%s\\n' OK", [r"^P4_DEV_OK$", r"scar-os:.*#"]),
-            ("su -s /bin/sh dev -c '/usr/local/bin/scar-build cat /proc/self/cgroup' | grep -q 'devbuild\\.slice' && pgrep -x chronyd >/dev/null && { i=0; while [ $i -lt 10 ]; do pgrep -u dev -x pipewire >/dev/null && break; sleep 0.5; i=$((i+1)); done; pgrep -u dev -x pipewire >/dev/null; } && printf 'P4_SLICE_%s\\n' OK", [r"^P4_SLICE_OK$", r"scar-os:.*#"]),
-            ("grep ' /dev/pts devpts ' /proc/mounts | grep -vq 'nodev' && su -s /bin/bash dev -l -c 'printf \"%s\\n\" \"$LANG\"' | grep -qx 'C.UTF-8' && printf 'P4_PTY_%s\\n' OK", [r"^P4_PTY_OK$", r"scar-os:.*#"]),
+            ("printf 'PID1=%s\\n' \"$(ps -p 1 -o comm=)\"", [r"^PID1=scar-init$", r"scar-os:.*#"], 15.0),
+            ("printf 'KREL=%s\\n' \"$(uname -r)\"", [r"^KREL=.*-gintama$", r"scar-os:.*#"], 15.0),
+            ("grep -q '/dev/zram0' /proc/swaps && printf 'ZRAM_%s\\n' SWAP_OK", [r"^ZRAM_SWAP_OK$", r"scar-os:.*#"], 15.0),
+            ("grep -q ' /sys/fs/cgroup cgroup2 ' /proc/mounts && grep -q ' /sys/fs/bpf bpf ' /proc/mounts && grep -q ' / overlay ' /proc/mounts && printf 'MOUNTS_%s\\n' OK", [r"^MOUNTS_OK$", r"scar-os:.*#"], 15.0),
+            ("test -d /sys/fs/cgroup/system.slice && test -d /sys/fs/cgroup/interactive.slice && test -d /sys/fs/cgroup/devbuild.slice && test -d /sys/fs/cgroup/bgbrowser.slice && printf 'CGROUP_%s\\n' SLICES_OK", [r"^CGROUP_SLICES_OK$", r"scar-os:.*#"], 15.0),
+            ("nft list ruleset | grep -q 'policy drop;' && printf 'NFT_%s\\n' DROP_OK", [r"^NFT_DROP_OK$", r"scar-os:.*#"], 15.0),
+            ("test -S /run/scar-init.sock && test -L /sbin/poweroff && printf 'SOCK_%s\\n' OK", [r"^SOCK_OK$", r"scar-os:.*#"], 15.0),
+            ("! test -e /lib/systemd/systemd && ! test -e /usr/lib/systemd/systemd && printf 'NOSYSTEMD_%s\\n' OK", [r"^NOSYSTEMD_OK$", r"scar-os:.*#"], 15.0),
+            ("printf 'SCX_STATE=%s\\n' \"$(cat /sys/kernel/sched_ext/state)\"", [r"^SCX_STATE=enabled$", r"scar-os:.*#"], 15.0),
+            ("printf 'SCX_OPS=%s\\n' \"$(cat /sys/kernel/sched_ext/root/ops)\"", [r"^SCX_OPS=scar$", r"scar-os:.*#"], 15.0),
+            ("scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: auto' && printf 'CTL_%s\\n' STATUS_OK", [r"^CTL_STATUS_OK$", r"scar-os:.*#"], 15.0),
+            ("scar-ctl mode build-max && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"1\" && scar-ctl status | grep -qE 'scar\\.mode[[:space:]]*: build-max' && printf 'CTL_%s\\n' BUILDMAX_OK", [r"^CTL_BUILDMAX_OK$", r"scar-os:.*#"], 15.0),
+            ("scar-ctl mode battery && test \"$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze)\" = \"0\" && scar-ctl mode auto && scar-ctl stats | grep -q 'dispatch_total' && printf 'CTL_%s\\n' MODES_OK", [r"^CTL_MODES_OK$", r"scar-os:.*#"], 15.0),
+            ("grep -q 'tty0' /proc/consoles && grep -q 'ttyS0' /proc/consoles && ps -eo tty= | grep -qE '^tty1[[:space:]]*$' && printf 'TTY_%s\\n' DUAL_OK", [r"^TTY_DUAL_OK$", r"scar-os:.*#"], 15.0),
+            ("id -u dev | grep -qx '1000' && test -S /run/dbus/system_bus_socket && test -S /run/seatd.sock && test -e /dev/dri/card0 && printf 'P3_ENV_%s\\n' OK", [r"^P3_ENV_OK$", r"scar-os:.*#"], 15.0),
+            ("pgrep -x systemd-udevd >/dev/null && pgrep -x NetworkManager >/dev/null && printf 'P3_SVC_%s\\n' OK", [r"^P3_SVC_OK$", r"scar-os:.*#"], 15.0),
+            ("ctl_out=$(su -s /bin/sh dev -c 'scar-ctl status --json' 2>&1 || true); bar_out=$(/usr/local/bin/scar-statusbar 2>&1 || true); printf 'DEV_CTL=%s\\nSTATUSBAR=%s\\n' \"$ctl_out\" \"$bar_out\"; printf '%s' \"$ctl_out\" | grep -q '\"ops\":\"scar\"' && printf '%s' \"$bar_out\" | grep -q 'SCAR\\[scar:' && printf 'P3_BAR_%s\\n' OK || printf 'P3_BAR_%s\\n' FAIL", [r"^P3_BAR_OK$", r"scar-os:.*#"], 15.0),
+            ("ls /usr/lib/x86_64-linux-gnu/dri/*_dri.so >/dev/null && ls /lib/firmware/iwlwifi-* >/dev/null && printf 'P3_DRV_%s\\n' OK", [r"^P3_DRV_OK$", r"scar-os:.*#"], 15.0),
+            ("i=0; while [ $i -lt 20 ]; do [ -S /run/user/1000/wayland-1 ] || [ -S /run/user/1000/wayland-0 ] && break; sleep 0.5; i=$((i+1)); done; if pgrep -x sway >/dev/null; then printf 'WAYLAND_%s\\n' OK; else cat /tmp/sway.log 2>/dev/null || true; printf 'WAYLAND_%s\\n' FAIL; fi", [r"^WAYLAND_OK$", r"scar-os:.*#"], 15.0),
+            ("/usr/local/bin/scar-chromium --dry-run | grep -q -- '--ozone-platform=wayland' && /usr/local/bin/scar-chromium --dry-run | grep -q -- '--disk-cache-dir=/tmp/chrome-cache' && ! /usr/local/bin/scar-chromium --dry-run | grep -q -- '--no-sandbox' && su -s /bin/sh dev -c 'unshare -Ur true' && printf 'P4_CHROME_%s\\n' OK", [r"^P4_CHROME_OK$", r"scar-os:.*#"], 15.0),
+            ("printf '#include <stdio.h>\\nint main(void){puts(\"C_RUN_OK\");return 0;}\\n' > /tmp/p4.c && gcc /tmp/p4.c -o /tmp/p4 && /tmp/p4 | grep -qx 'C_RUN_OK' && node -e 'console.log(\"NODE_OK\")' | grep -qx 'NODE_OK' && command -v git cmake npm rg nvim tmux curl fuzzel wl-copy grim slurp brightnessctl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && printf 'P4_DEV_%s\\n' OK", [r"^P4_DEV_OK$", r"scar-os:.*#"], 15.0),
+            ("su -s /bin/sh dev -c '/usr/local/bin/scar-build cat /proc/self/cgroup' | grep -q 'devbuild\\.slice' && pgrep -x chronyd >/dev/null && { i=0; while [ $i -lt 10 ]; do pgrep -u dev -x pipewire >/dev/null && break; sleep 0.5; i=$((i+1)); done; pgrep -u dev -x pipewire >/dev/null; } && printf 'P4_SLICE_%s\\n' OK", [r"^P4_SLICE_OK$", r"scar-os:.*#"], 15.0),
+            ("grep ' /dev/pts devpts ' /proc/mounts | grep -vq 'nodev' && su -s /bin/bash dev -l -c 'printf \"%s\\n\" \"$LANG\"' | grep -qx 'C.UTF-8' && printf 'P4_PTY_%s\\n' OK", [r"^P4_PTY_OK$", r"scar-os:.*#"], 15.0),
+            ("scar-ctl stats --watch --count 2 --interval 1 | grep -q 'dispatch_total=' && printf 'P5_WATCH_%s\\n' OK", [r"^P5_WATCH_OK$", r"scar-os:.*#"], 15.0),
+            ("bench_out=$(scar-ctl bench --quick 2>&1); rc=$?; printf '%s\\n' \"$bench_out\"; [ $rc -eq 0 ] && printf '%s' \"$bench_out\" | grep -qE 'wakeup_p99_us[[:space:]]*:[[:space:]]*[0-9]+' && printf '%s' \"$bench_out\" | grep -qE 'build_elapsed_ms[[:space:]]*:[[:space:]]*[0-9]+' && printf 'P5_BENCH_%s\\n' OK || printf 'P5_BENCH_%s\\n' FAIL", [r"^P5_BENCH_OK$", r"scar-os:.*#"], 35.0),
+            ("echo 1 > /proc/sys/kernel/sysrq; old_pid=$(pgrep -x scx_scar || true); echo S > /proc/sysrq-trigger; s1=$(cat /sys/kernel/sched_ext/state); i=0; recovered=0; while [ $i -lt 24 ]; do new_pid=$(pgrep -x scx_scar || true); if [ \"$(cat /sys/kernel/sched_ext/state)\" = \"enabled\" ] && [ \"$(cat /sys/kernel/sched_ext/root/ops)\" = \"scar\" ] && [ -n \"$new_pid\" ] && [ \"$new_pid\" != \"$old_pid\" ] && scar-ctl status >/dev/null 2>&1; then recovered=1; break; fi; sleep 0.5; i=$((i+1)); done; printf 'WATCHDOG_BEFORE=%s WATCHDOG_RECOVERED=%s\\n' \"$s1\" \"$recovered\"; [ \"$s1\" = \"disabled\" ] && [ \"$recovered\" -eq 1 ] && printf 'P5_WATCHDOG_%s\\n' OK || printf 'P5_WATCHDOG_%s\\n' FAIL", [r"^P5_WATCHDOG_OK$", r"scar-os:.*#"], 20.0),
+            ("audit_out=$(scar-audit 2>&1); rc=$?; printf '%s\\n' \"$audit_out\"; [ $rc -eq 0 ] && printf '%s' \"$audit_out\" | grep -q 'AUDIT_PASS:' && scar-ctl audit --json | grep -q '\"passed\":true' && printf 'P5_AUDIT_%s\\n' OK || printf 'P5_AUDIT_%s\\n' FAIL", [r"^P5_AUDIT_OK$", r"scar-os:.*#"], 15.0),
         ]
 
-        for shell_cmd, patterns in assertions:
+        for shell_cmd, patterns, cmd_timeout in assertions:
             os.write(master_fd, (shell_cmd + "\n").encode("utf-8"))
-            read_until_patterns(master_fd, proc, patterns, 15.0)
+            read_until_patterns(master_fd, proc, patterns, cmd_timeout)
             drain_pty(master_fd, 0.1)
 
         os.write(master_fd, b"/sbin/poweroff\n")

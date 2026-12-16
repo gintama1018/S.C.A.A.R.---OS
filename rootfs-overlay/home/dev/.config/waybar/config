@@ -4,7 +4,7 @@
   "height": 28,
   "spacing": 8,
   "modules-left": ["sway/workspaces", "custom/scar"],
-  "modules-right": ["network", "cpu", "memory", "battery", "clock"],
+  "modules-right": ["network", "cpu", "battery", "clock"],
   "sway/workspaces": {
     "disable-scroll": true,
     "all-outputs": true

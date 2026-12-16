@@ -46,21 +46,28 @@ fn setup_signalfd() -> libc::c_int {
     }
 }
 
-fn reap_all_children(sup: &mut Supervisor) {
+fn reap_all_children(sup: &mut Supervisor) -> bool {
+    let mut scx_exited = false;
     loop {
         let mut status: libc::c_int = 0;
         let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
         if pid <= 0 {
             break;
         }
-        sup.on_child_exit(pid as u32, status);
+        if sup.on_child_exit(pid as u32, status) == Some("scx_scar") {
+            scx_exited = true;
+            println!(
+                "[scar-init] scx_scar exited (status={status}); queued respawn + tier re-sync"
+            );
+        }
     }
+    scx_exited
 }
 
 fn execute_shutdown(sup: &mut Supervisor, action: ShutdownAction) -> ! {
     println!("[scar-init] Shutting down services...");
     sup.stop_all();
-    reap_all_children(sup);
+    let _ = reap_all_children(sup);
 
     zram::teardown_swap();
     unsafe {
@@ -222,7 +229,7 @@ fn run_pid1() -> ! {
 
     let banner = format!(
         "\n========================================================================\n\
-         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 4)\n\
+         \x20 S.C.A.A.R. OS - Scheduler-Controlled Adaptive Runtime (Phase 5)\n\
          \x20 Team Gintama | PID 1: scar-init | Kernel: {krel}\n\
          \x20 sched_ext: {scx_ops} ({scx_state}) | Userspace init complete in {uptime}s\n\
          ========================================================================\n\n"
@@ -236,8 +243,18 @@ fn run_pid1() -> ! {
 
     while shutdown.is_none() {
         sup.spawn_due_services();
-        if !tiers_synced && Path::new("/sys/fs/bpf/scar/cgroup_tier_map").exists() {
-            if bpf::sync_cgroup_tier_map().is_ok() {
+        if !sup.is_service_running("scx_scar") {
+            tiers_synced = false;
+        }
+        if !tiers_synced
+            && sup.is_service_running("scx_scar")
+            && Path::new("/sys/fs/bpf/scar/cgroup_tier_map").exists()
+            && fs::read_to_string("/sys/kernel/sched_ext/state")
+                .map(|s| s.trim() == "enabled")
+                .unwrap_or(false)
+        {
+            if let Ok(n) = bpf::sync_cgroup_tier_map() {
+                println!("[scar-init] cgroup_tier_map synced ({n} slices)");
                 tiers_synced = true;
             }
         }
@@ -268,7 +285,9 @@ fn run_pid1() -> ! {
         if rc < 0 {
             let err = std::io::Error::last_os_error();
             if err.raw_os_error() == Some(libc::EINTR) {
-                reap_all_children(&mut sup);
+                if reap_all_children(&mut sup) {
+                    tiers_synced = false;
+                }
                 continue;
             }
         }
@@ -283,7 +302,11 @@ fn run_pid1() -> ! {
                     break;
                 }
                 match info.ssi_signo as i32 {
-                    libc::SIGCHLD => reap_all_children(&mut sup),
+                    libc::SIGCHLD => {
+                        if reap_all_children(&mut sup) {
+                            tiers_synced = false;
+                        }
+                    }
                     libc::SIGTERM | libc::SIGUSR2 => shutdown = Some(ShutdownAction::Poweroff),
                     libc::SIGINT | libc::SIGUSR1 => shutdown = Some(ShutdownAction::Reboot),
                     _ => {}
@@ -314,7 +337,9 @@ fn run_pid1() -> ! {
         }
 
         // Belt-and-suspenders zombie sweep
-        reap_all_children(&mut sup);
+        if reap_all_children(&mut sup) {
+            tiers_synced = false;
+        }
     }
 
     execute_shutdown(&mut sup, shutdown.unwrap_or(ShutdownAction::Poweroff));
