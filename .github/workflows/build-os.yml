@@ -22,7 +22,60 @@ env:
   CCACHE_MAXSIZE: 2G
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    outputs:
+      run_build: ${{ steps.gate.outputs.run_build }}
+    steps:
+      - name: Check out git history for diff check
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v')
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine whether OS build is required
+        id: gate
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE="${{ github.event.before }}"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          fi
+
+          if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              BASE="HEAD~1"
+            else
+              echo "run_build=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          CHANGED="$(git diff --name-only "$BASE" HEAD || true)"
+          if [ -z "$CHANGED" ]; then
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          NON_DOCS="$(printf '%s\n' "$CHANGED" | grep -vE '^(README\.md|CONTRIBUTING\.md|LICENSE.*|docs/|S\.C\.A\.A\.R\.-OS-Blueprint/)' || true)"
+          if [ -z "$NON_DOCS" ]; then
+            echo "run_build=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "### S.C.A.A.R. OS CI Skipped (Documentation-only Change)"
+              echo "Changed files:"
+              printf '%s\n' "$CHANGED" | sed 's/^/- `/;s/$/`/'
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run_build=true" >> "$GITHUB_OUTPUT"
+          fi
+
   build-scar-os:
+    needs: preflight
+    if: needs.preflight.outputs.run_build == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
