@@ -293,38 +293,21 @@ rm -rf "$ROOTFS_DIR/usr/share/lintian"/* "$ROOTFS_DIR/usr/share/linda"/*
 find "$ROOTFS_DIR/var/log" -type f -delete 2>/dev/null || true
 rm -rf "$ROOTFS_DIR/tmp"/* "$ROOTFS_DIR/run"/*
 
-# Verify PID 1, sched_ext, Wayland/Mesa, Chromium, toolchain, and network invariants
-test -x "$ROOTFS_DIR/sbin/scar-init"
-test -x "$ROOTFS_DIR/sbin/scx_scar"
-test -x "$ROOTFS_DIR/usr/bin/scar-ctl"
-test -x "$ROOTFS_DIR/usr/bin/sway"
-test -x "$ROOTFS_DIR/usr/bin/waybar"
-test -x "$ROOTFS_DIR/usr/bin/foot"
-test -x "$ROOTFS_DIR/usr/bin/fuzzel"
-test -x "$ROOTFS_DIR/usr/bin/chromium"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-chromium"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-build"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-audit"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-settings"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-power"
-test -x "$ROOTFS_DIR/usr/local/bin/scar-volumebar"
-test -x "$ROOTFS_DIR/usr/bin/thunar"
-test -x "$ROOTFS_DIR/usr/bin/galculator"
-test -x "$ROOTFS_DIR/usr/bin/gsimplecal"
-test -x "$ROOTFS_DIR/usr/bin/cal"
-test -x "$ROOTFS_DIR/usr/bin/pavucontrol"
-test -x "$ROOTFS_DIR/usr/bin/mako"
-test -x "$ROOTFS_DIR/usr/bin/wdisplays"
-test -x "$ROOTFS_DIR/usr/bin/imv"
-test -x "$ROOTFS_DIR/usr/bin/mousepad"
-test -x "$ROOTFS_DIR/usr/bin/swaylock"
-test -x "$ROOTFS_DIR/usr/bin/gcc"
-test -x "$ROOTFS_DIR/usr/bin/git"
-test -x "$ROOTFS_DIR/usr/bin/node"
-test -x "$ROOTFS_DIR/usr/bin/nvim"
-test -x "$ROOTFS_DIR/usr/bin/rg"
-test -x "$ROOTFS_DIR/usr/sbin/seatd" || test -x "$ROOTFS_DIR/usr/bin/seatd"
-test -x "$ROOTFS_DIR/usr/sbin/NetworkManager"
+echo "[scar-rootfs] Verifying PID 1, sched_ext, Wayland/Mesa, desktop apps, and network invariants..."
+chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '
+  for cmd in \
+    /sbin/scar-init /sbin/scx_scar scar-ctl \
+    sway waybar foot fuzzel chromium \
+    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar \
+    thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
+    wdisplays imv mousepad swaylock xarchiver unzip zip \
+    gcc git node nvim rg seatd NetworkManager; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      echo "ERROR: Missing required executable inside rootfs: $cmd" >&2
+      exit 1
+    fi
+  done
+'
 test -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"
@@ -332,6 +315,7 @@ test "$(readlink "$ROOTFS_DIR/sbin/reboot")" = "/sbin/scar-init"
 test -s "$ROOTFS_DIR/etc/protocols"
 grep -qE '^ipv6-icmp[[:space:]]+58' "$ROOTFS_DIR/etc/protocols"
 grep -q '^dev:' "$ROOTFS_DIR/etc/passwd"
+grep -qx "${SCAR_TZ}" "$ROOTFS_DIR/etc/timezone" || true
 
 OUT_SQUASHFS="$OUT_DIR/rootfs.squashfs"
 echo "[scar-rootfs] Packing $OUT_SQUASHFS (zstd)..."
