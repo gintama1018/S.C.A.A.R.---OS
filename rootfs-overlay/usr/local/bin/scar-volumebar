@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+raw="$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null || true)"
+if [ -z "$raw" ]; then
+  printf '{"text":"Vol --","tooltip":"Audio initializing (click for mixer)","class":"muted"}\n'
+  exit 0
+fi
+
+pct="$(printf '%s' "$raw" | awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+(\.[0-9]+)?$/) { printf "%d", ($i * 100) + 0.5; exit } }')"
+pct="${pct:-0}"
+
+case "$raw" in
+  *"[MUTED]"*)
+    printf '{"text":"Vol Mute","tooltip":"Volume: %s%% (MUTED) - Click: mixer | Right-click: unmute","class":"muted"}\n' "$pct"
+    ;;
+  *)
+    printf '{"text":"Vol %s%%","tooltip":"Volume: %s%% - Click: mixer | Scroll: +/-5%% | Right-click: mute","class":"unmuted"}\n' "$pct" "$pct"
+    ;;
+esac

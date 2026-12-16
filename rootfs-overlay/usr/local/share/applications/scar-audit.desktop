@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=System Security Audit
+Comment=Run 9-point S.C.A.A.R. OS security verification
+Exec=foot -T "S.C.A.A.R. Security Audit" sh -c 'scar-audit; echo; printf "Press Enter to close..."; read -r _'
+Terminal=false
+Type=Application
+Icon=security-high
+Categories=System;Security;

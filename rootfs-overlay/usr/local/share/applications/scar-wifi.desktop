@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Wi-Fi & Network (nmtui)
+Comment=Configure wireless and wired connections
+Exec=foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
+Terminal=false
+Type=Application
+Icon=network-wireless
+Categories=Settings;Network;

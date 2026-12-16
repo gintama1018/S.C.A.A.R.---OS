@@ -1,0 +1,75 @@
+#!/bin/sh
+set -eu
+
+MENU_ITEMS="Wi-Fi & Network (nmtui)
+Audio & Volume Mixer (pavucontrol)
+Display & Resolution (wdisplays)
+Scheduler Mode (auto / build-max / battery)
+Timezone & Clock
+File Manager (Thunar)
+Calculator (Galculator)
+Calendar Popup
+Text Editor (Mousepad)
+System & Security Audit (scar-audit)
+Scheduler Benchmark (scar-ctl bench)
+Power & Lock Menu"
+
+if [ "${1:-}" = "--list" ]; then
+  printf '%s\n' "$MENU_ITEMS"
+  exit 0
+fi
+
+choice="$(printf '%s\n' "$MENU_ITEMS" | fuzzel --dmenu --prompt='Settings> ' --lines=12 --width=48 || true)"
+
+case "$choice" in
+  "Wi-Fi & Network (nmtui)")
+    exec foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
+    ;;
+  "Audio & Volume Mixer (pavucontrol)")
+    exec pavucontrol
+    ;;
+  "Display & Resolution (wdisplays)")
+    exec wdisplays
+    ;;
+  "Scheduler Mode (auto / build-max / battery)")
+    mode="$(printf 'auto\nbuild-max\nbattery\n' | fuzzel --dmenu --prompt='Mode> ' --lines=3 || true)"
+    if [ -n "$mode" ]; then
+      scar-ctl mode "$mode" >/dev/null 2>&1 || true
+      if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u low -t 2500 "S.C.A.A.R. Scheduler" "Active mode set to: $mode" >/dev/null 2>&1 || true
+      fi
+    fi
+    ;;
+  "Timezone & Clock")
+    tz="$(printf 'Asia/Kolkata\nUTC\nAmerica/New_York\nEurope/London\nAsia/Tokyo\nAmerica/Los_Angeles\n' | fuzzel --dmenu --prompt='Timezone> ' --lines=6 || true)"
+    if [ -n "$tz" ] && [ -f "/usr/share/zoneinfo/$tz" ]; then
+      printf '%s\n' "$tz" | sudo tee /etc/timezone >/dev/null
+      sudo ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime
+      swaymsg reload >/dev/null 2>&1 || true
+      if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u low -t 2500 "Timezone Updated" "Clock set to $tz" >/dev/null 2>&1 || true
+      fi
+    fi
+    ;;
+  "File Manager (Thunar)")
+    exec thunar
+    ;;
+  "Calculator (Galculator)")
+    exec galculator
+    ;;
+  "Calendar Popup")
+    exec gsimplecal
+    ;;
+  "Text Editor (Mousepad)")
+    exec mousepad
+    ;;
+  "System & Security Audit (scar-audit)")
+    exec foot -T "S.C.A.A.R. Security Audit" sh -c 'scar-audit; echo; printf "Press Enter to close..."; read -r _'
+    ;;
+  "Scheduler Benchmark (scar-ctl bench)")
+    exec foot -T "S.C.A.A.R. Benchmark" sh -c 'scar-ctl bench --quick; echo; printf "Press Enter to close..."; read -r _'
+    ;;
+  "Power & Lock Menu")
+    exec /usr/local/bin/scar-power
+    ;;
+esac

@@ -192,19 +192,23 @@ Configured at boot in [init/src/cgroups.rs](init/src/cgroups.rs) after enabling 
 
 ## 8. Graphics, Browser, Dev Toolchain & Wayland Desktop
 
-- **Graphics & Audio Stack:** Debian `bookworm` packages `libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`, `libdrm2`, `fonts-dejavu-core`, plus userspace `pipewire`, `pipewire-alsa`, `pipewire-pulse`, and `wireplumber` launched by [scar-audio-session](rootfs-overlay/usr/local/bin/scar-audio-session).
+- **Graphics, Audio & Desktop Essentials:** Debian `bookworm` packages `libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`, `libdrm2`, `fonts-dejavu-core`, `adwaita-icon-theme`, `hicolor-icon-theme`, `xdg-utils`, PipeWire (`pipewire`, `pipewire-alsa`, `pipewire-pulse`, `wireplumber`, `pavucontrol`, `pulseaudio-utils`) via [scar-audio-session](rootfs-overlay/usr/local/bin/scar-audio-session), plus native Wayland/GTK3 desktop tools: `thunar` (file manager), `galculator` + `bc` (calculator), `gsimplecal` + `ncal` (calendar), `mako-notifier` + `notify-send`, `wdisplays` (display layout), `imv` (image viewer), `mousepad` (text editor), `xarchiver`/`unzip`/`zip`, and `swaylock` (default timezone `Asia/Kolkata`, configurable live via `scar-settings`).
 - **Wireless & Time Sync:** `network-manager` (`nmtui`, `nmcli`), `wpasupplicant`, `wireless-tools`, `iw`, `rfkill`, `chrony`, plus `contrib non-free-firmware` packages `firmware-iwlwifi`, `firmware-realtek`, `firmware-atheros`, and `firmware-amd-graphics`.
 - **Chromium & Developer Toolchain:** Sandboxed `chromium` wrapped by [scar-chromium](rootfs-overlay/usr/local/bin/scar-chromium) (`dev-chromium` symlink; `--ozone-platform=wayland`, `--disk-cache-dir=/tmp/chrome-cache`, hardware GPU flags on Intel/AMD), `git`, `build-essential`, `cmake`, `python3`, `nodejs`, `npm`, `ripgrep`, `neovim`, `tmux`, `curl`, `openssh-client`, and `ca-certificates`.
-- **Compositor & Telemetry ([sway/config](rootfs-overlay/home/dev/.config/sway/config), [waybar/config](rootfs-overlay/home/dev/.config/waybar/config), [foot.ini](rootfs-overlay/home/dev/.config/foot/foot.ini), [fuzzel.ini](rootfs-overlay/home/dev/.config/fuzzel/fuzzel.ini)):**
-  - `dev` autologins on `tty1`, configures `LIBSEAT_BACKEND=seatd` + `XDG_RUNTIME_DIR=/run/user/1000`, selects hardware GLES2 on Intel (`0x8086`) / AMD (`0x1002`) DRM devices or `WLR_RENDERER=pixman` + `WLR_NO_HARDWARE_CURSORS=1` on virtual QEMU DRM, and starts `dbus-run-session -- sway`.
-  - Top `waybar` status bar polls [scar-statusbar](rootfs-overlay/usr/local/bin/scar-statusbar) every 2 seconds for a compact telemetry readout (`SCAR[scar:auto] <ram> z:<zram> d:<disp> k:<kicks>` with detailed hover tooltip), plus `network`, `cpu`, `battery`, and `clock` modules sized cleanly for `1024x768` and widescreen displays.
+- **Compositor & Telemetry ([sway/config](rootfs-overlay/home/dev/.config/sway/config), [waybar/config](rootfs-overlay/home/dev/.config/waybar/config), [mako/config](rootfs-overlay/home/dev/.config/mako/config), [foot.ini](rootfs-overlay/home/dev/.config/foot/foot.ini), [fuzzel.ini](rootfs-overlay/home/dev/.config/fuzzel/fuzzel.ini)):**
+  - `dev` autologins on `tty1`, sets Wayland-native environment variables (`LIBSEAT_BACKEND=seatd`, `GDK_BACKEND=wayland`, `QT_QPA_PLATFORM=wayland`), selects hardware GLES2 on Intel (`0x8086`) / AMD (`0x1002`) DRM devices or `WLR_RENDERER=pixman` + `WLR_NO_HARDWARE_CURSORS=1` on virtual QEMU DRM, and starts `dbus-run-session -- sway` alongside `mako`.
+  - Top `waybar` status bar polls [scar-statusbar](rootfs-overlay/usr/local/bin/scar-statusbar) (`SCAR[scar:auto] <ram> z:<zram> d:<disp> k:<kicks>`) and [scar-volumebar](rootfs-overlay/usr/local/bin/scar-volumebar) (`Vol ...%`, clickable to `pavucontrol`), plus clickable `network` (`nmtui`), `cpu`, `battery`, `clock` (`{:%d %b %H:%M}` with calendar tooltip + click `gsimplecal`), `[Cfg]` ([scar-settings](rootfs-overlay/usr/local/bin/scar-settings)), and `[Pwr]` ([scar-power](rootfs-overlay/usr/local/bin/scar-power)).
 
 | Shortcut / Action | Command Executed | Effect |
 | :--- | :--- | :--- |
 | `Alt + Return` | `foot` | Opens Wayland terminal (`Mod1` prevents Windows QEMU shortcut interception) |
 | `Alt + D` | `fuzzel` | Opens Wayland application launcher |
 | `Alt + B` | `/usr/local/bin/scar-chromium` | Launches Wayland-native sandboxed Chromium (`/tmp/chrome-cache`) |
-| `Alt + Shift + D` (or `Super + Shift + D` / bar badge) | `/usr/local/bin/scar-toggle-mode` | Toggles `auto <-> build-max` (with `bgbrowser.slice` freeze/unfreeze) |
+| `Alt + F` | `thunar` | Opens GUI File Manager |
+| `Alt + K` | `galculator` | Opens GUI Scientific/Standard Calculator |
+| `Alt + C` | `/usr/local/bin/scar-settings` | Opens Settings menu (Wi-Fi, Audio, Displays, Timezone, Mode, Audit, Apps) |
+| `Alt + P` / `Alt + L` | `/usr/local/bin/scar-power` / `swaylock` | Opens Power menu or locks screen |
+| `Alt + Shift + D` (or `Super + Shift + D` / bar badge) | `/usr/local/bin/scar-toggle-mode` | Toggles `auto <-> build-max` with toast notification |
 | `Alt + N` | `foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui` | Opens NetworkManager Wi-Fi TUI |
 | `Alt + Shift + S` / `Print` | `grim` + `slurp` + `wl-copy` | Captures region to clipboard or full screen to `/tmp/` |
 | `XF86Brightness` / `XF86Audio*` | `brightnessctl` / `wpctl` | Hardware backlight and PipeWire volume control |
@@ -221,6 +225,7 @@ Every push to `main` or manual dispatch of [build-os.yml](.github/workflows/buil
 - Verifies `/sys/kernel/sched_ext/state == enabled`, `/sys/kernel/sched_ext/root/ops == scar`, `scar-ctl status`, live mode switching (`build-max` setting `bgbrowser.slice/cgroup.freeze == 1`, `battery`, `auto`), and `scar-ctl stats` (`--watch` delta reporting).
 - Verifies dual consoles (`tty0` + `ttyS0` + `tty1`), `systemd-udevd`, `NetworkManager`, `chronyd`, `pipewire`, `dbus`, `seatd`, `/dev/dri/card0`, unprivileged `dev` `scar-ctl status --json`, `scar-statusbar`, Mesa `*_dri.so` + `iwlwifi` firmware, running `sway`, `scar-chromium` Wayland/sandbox flags + unprivileged `unshare -Ur`, `gcc` + `node` execution, `scar-build` -> `devbuild.slice` cgroup placement, and clean `/sbin/poweroff` termination.
 - Verifies Phase 5 benchmark and resilience gates: `scar-ctl bench --quick` (wakeup latency percentiles under `devbuild.slice` saturation + parallel C compilation), live kernel fallback to EEVDF via `SysRq + S` followed by automatic `scar-init` recovery back to `scar` (`ops=scar`), and `scar-audit` / `scar-ctl audit --json` passing all 9 runtime security checks.
+- Verifies Desktop Essentials runtime: live `waybar` + `mako` processes running as `dev`, `thunar`, `galculator`, `gsimplecal`, `cal`, `bc`, `pavucontrol`, `wdisplays`, `imv`, `mousepad`, `swaylock`, `xarchiver`, `scar-settings`, `scar-power`, `scar-volumebar`, `Asia/Kolkata` timezone, and zero `pam_systemd.so` entries in `/etc/pam.d/`.
 
 Artifacts (`scar-os-amd64.iso`, `SHA256SUMS`, `kernel.release`, `config`) are uploaded as `scar-os-amd64-iso`.
 
@@ -302,10 +307,13 @@ sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 │   │   ├── scar-audit             # Security & runtime audit wrapper (scar-ctl audit)
 │   │   ├── scar-build             # Executes build commands inside devbuild.slice
 │   │   ├── scar-chromium          # Sandboxed Wayland Chromium + /tmp/chrome-cache wrapper
+│   │   ├── scar-power             # Power, lock, logout & reboot menu (fuzzel dmenu)
+│   │   ├── scar-settings          # Settings & utilities launcher (Wi-Fi, audio, TZ, displays)
 │   │   ├── scar-statusbar         # Live telemetry JSON generator for Waybar
-│   │   └── scar-toggle-mode       # auto <-> build-max toggle helper
+│   │   ├── scar-toggle-mode       # auto <-> build-max toggle helper with desktop toast
+│   │   └── scar-volumebar         # Live PipeWire sink volume JSON for Waybar
 │   └── usr/local/share/applications/
-│       └── scar-chromium.desktop  # Desktop launcher entry for fuzzel
+│       └── *.desktop              # App launcher entries for Chromium, Settings, Calendar, etc.
 ├── scripts/
 │   ├── build-kernel.sh            # Kernel fetch, SHA-256 check, Kconfig merge & compile
 │   ├── build-scheduler.sh         # Kernel bpftool + vmlinux.h + BPF + libbpf + scar-ctl build
@@ -328,5 +336,6 @@ sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 | **Phase 2** | Custom in-kernel `sched_ext` eBPF scheduler (`scx_scar`), `vmlinux.h` CO-RE, `scar-ctl`, dual console | Complete (`phase2-green`) |
 | **Phase 3** | Mesa/Vulkan GPU stack, Wi-Fi firmware, `udev`, `dbus`, `seatd`, `NetworkManager`, `sway` + `waybar` + `foot` | Complete (`phase3-green`) |
 | **Phase 4** | Native Wayland Chromium, full dev toolchain, PipeWire/fuzzel/tools, automatic slice placement | Complete (`phase4-green`) |
-| **Phase 5** | `scar-ctl bench`/`audit`/`--watch`, compact bar, EEVDF fallback + `scar-init` recovery test | Implemented (CI verification active) |
+| **Phase 5** | `scar-ctl bench`/`audit`/`--watch`, compact bar, EEVDF fallback + `scar-init` recovery | Complete (`phase5-green`) |
+| **Desktop** | Wayland desktop essentials (`thunar`, `galculator`, `gsimplecal`, `mako`, `pavucontrol`, `wdisplays`, `swaylock`, `scar-settings`, `scar-power`, IST clock) | Implemented (CI verification active) |
 | **Phase 6** | Live hardware USB demo validation & release packaging | Planned |

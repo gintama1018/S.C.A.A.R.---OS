@@ -164,6 +164,26 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   pipewire-pulse \
   wireplumber \
   chromium \
+  thunar \
+  galculator \
+  gsimplecal \
+  ncal \
+  bc \
+  pavucontrol \
+  pulseaudio-utils \
+  mako-notifier \
+  libnotify-bin \
+  wdisplays \
+  imv \
+  mousepad \
+  swaylock \
+  xarchiver \
+  unzip \
+  zip \
+  adwaita-icon-theme \
+  hicolor-icon-theme \
+  shared-mime-info \
+  xdg-utils \
   git \
   build-essential \
   cmake \
@@ -244,6 +264,14 @@ chown 0:0 "$ROOTFS_DIR/etc/resolv.conf"
 chown 0:0 "$ROOTFS_DIR/etc/motd"
 chmod 0644 "$ROOTFS_DIR/etc/motd"
 
+SCAR_TZ="${SCAR_TIMEZONE:-Asia/Kolkata}"
+if [ -f "$ROOTFS_DIR/usr/share/zoneinfo/$SCAR_TZ" ]; then
+  printf '%s\n' "$SCAR_TZ" > "$ROOTFS_DIR/etc/timezone"
+  ln -sf "/usr/share/zoneinfo/$SCAR_TZ" "$ROOTFS_DIR/etc/localtime"
+  chown 0:0 "$ROOTFS_DIR/etc/timezone"
+  chown -h 0:0 "$ROOTFS_DIR/etc/localtime"
+fi
+
 if [ -d "$ROOTFS_DIR/home/dev" ]; then
   chown -R 1000:1000 "$ROOTFS_DIR/home/dev"
 fi
@@ -277,6 +305,19 @@ test -x "$ROOTFS_DIR/usr/bin/chromium"
 test -x "$ROOTFS_DIR/usr/local/bin/scar-chromium"
 test -x "$ROOTFS_DIR/usr/local/bin/scar-build"
 test -x "$ROOTFS_DIR/usr/local/bin/scar-audit"
+test -x "$ROOTFS_DIR/usr/local/bin/scar-settings"
+test -x "$ROOTFS_DIR/usr/local/bin/scar-power"
+test -x "$ROOTFS_DIR/usr/local/bin/scar-volumebar"
+test -x "$ROOTFS_DIR/usr/bin/thunar"
+test -x "$ROOTFS_DIR/usr/bin/galculator"
+test -x "$ROOTFS_DIR/usr/bin/gsimplecal"
+test -x "$ROOTFS_DIR/usr/bin/cal"
+test -x "$ROOTFS_DIR/usr/bin/pavucontrol"
+test -x "$ROOTFS_DIR/usr/bin/mako"
+test -x "$ROOTFS_DIR/usr/bin/wdisplays"
+test -x "$ROOTFS_DIR/usr/bin/imv"
+test -x "$ROOTFS_DIR/usr/bin/mousepad"
+test -x "$ROOTFS_DIR/usr/bin/swaylock"
 test -x "$ROOTFS_DIR/usr/bin/gcc"
 test -x "$ROOTFS_DIR/usr/bin/git"
 test -x "$ROOTFS_DIR/usr/bin/node"

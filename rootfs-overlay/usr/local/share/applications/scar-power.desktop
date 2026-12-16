@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Power & Lock Menu
+Comment=Lock screen, logout, reboot, or shut down S.C.A.A.R. OS
+Exec=/usr/local/bin/scar-power
+Terminal=false
+Type=Application
+Icon=system-shutdown
+Categories=System;

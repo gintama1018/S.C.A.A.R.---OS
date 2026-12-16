@@ -4,7 +4,7 @@
   "height": 28,
   "spacing": 8,
   "modules-left": ["sway/workspaces", "custom/scar"],
-  "modules-right": ["network", "cpu", "battery", "clock"],
+  "modules-right": ["custom/volume", "network", "cpu", "battery", "clock", "custom/settings", "custom/power"],
   "sway/workspaces": {
     "disable-scroll": true,
     "all-outputs": true
@@ -15,11 +15,24 @@
     "interval": 2,
     "on-click": "/usr/local/bin/scar-toggle-mode"
   },
+  "custom/volume": {
+    "exec": "/usr/local/bin/scar-volumebar",
+    "return-type": "json",
+    "interval": 2,
+    "on-click": "pavucontrol",
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+    "on-scroll-up": "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+",
+    "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-"
+  },
   "network": {
-    "format-wifi": "WiFi: {essid} ({signalStrength}%)",
-    "format-ethernet": "Eth: {ipaddr}",
-    "format-disconnected": "Net: offline",
-    "on-click": "foot -T 'Wi-Fi (nmtui)' nmtui"
+    "format-wifi": "WiFi:{essid}",
+    "max-length": 16,
+    "format-ethernet": "Eth:up",
+    "format-disconnected": "Net:off",
+    "tooltip-format-wifi": "Wi-Fi: {essid} ({signalStrength}%) | IP: {ipaddr} (click: nmtui)",
+    "tooltip-format-ethernet": "Ethernet: {ifname} | IP: {ipaddr} (click: nmtui)",
+    "tooltip-format-disconnected": "Offline (click: nmtui)",
+    "on-click": "foot -T 'S.C.A.A.R. Wi-Fi (nmtui)' nmtui"
   },
   "cpu": {
     "format": "CPU {usage}%",
@@ -36,6 +49,20 @@
     }
   },
   "clock": {
-    "format": "{:%H:%M:%S}"
+    "format": "{:%d %b %H:%M}",
+    "tooltip-format": "<tt><small>{calendar}</small></tt>",
+    "on-click": "gsimplecal"
+  },
+  "custom/settings": {
+    "format": "[Cfg]",
+    "tooltip": true,
+    "tooltip-format": "Settings & Utilities (Alt+C)",
+    "on-click": "/usr/local/bin/scar-settings"
+  },
+  "custom/power": {
+    "format": "[Pwr]",
+    "tooltip": true,
+    "tooltip-format": "Power & Lock Menu (Alt+P)",
+    "on-click": "/usr/local/bin/scar-power"
   }
 }

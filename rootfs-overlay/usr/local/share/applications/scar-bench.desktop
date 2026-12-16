@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Scheduler Benchmark
+Comment=Run idle vs devbuild.slice wakeup latency and C build benchmark
+Exec=foot -T "S.C.A.A.R. Benchmark" sh -c 'scar-ctl bench --quick; echo; printf "Press Enter to close..."; read -r _'
+Terminal=false
+Type=Application
+Icon=utilities-system-monitor
+Categories=System;Utility;

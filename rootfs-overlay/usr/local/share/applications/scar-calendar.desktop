@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Calendar
+Comment=Popup calendar widget
+Exec=/usr/bin/gsimplecal
+Terminal=false
+Type=Application
+Icon=x-office-calendar
+Categories=Office;Utility;

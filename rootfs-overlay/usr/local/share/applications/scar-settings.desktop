@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=S.C.A.A.R. Settings
+Comment=Configure Wi-Fi, audio, displays, timezone, scheduler mode, and power
+Exec=/usr/local/bin/scar-settings
+Terminal=false
+Type=Application
+Icon=preferences-system
+Categories=Settings;System;

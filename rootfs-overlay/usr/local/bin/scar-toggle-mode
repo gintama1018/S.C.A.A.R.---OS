@@ -5,7 +5,13 @@ status_json="$(scar-ctl status --json 2>/dev/null || true)"
 cur_mode="$(printf '%s' "$status_json" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')"
 
 if [ "$cur_mode" = "build-max" ]; then
-  exec scar-ctl mode auto
+  scar-ctl mode auto
+  next_mode="auto (bgbrowser unfrozen)"
 else
-  exec scar-ctl mode build-max
+  scar-ctl mode build-max
+  next_mode="build-max (bgbrowser frozen)"
+fi
+
+if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v notify-send >/dev/null 2>&1; then
+  notify-send -u low -t 2000 "S.C.A.A.R. Scheduler" "Mode: $next_mode" >/dev/null 2>&1 || true
 fi

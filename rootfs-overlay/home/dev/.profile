@@ -5,6 +5,9 @@ export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export LIBSEAT_BACKEND="seatd"
 export SEATD_SOCK="/run/seatd.sock"
 export XDG_CURRENT_DESKTOP="sway"
+export GDK_BACKEND="wayland"
+export SDL_VIDEODRIVER="wayland"
+export QT_QPA_PLATFORM="wayland"
 export MOZ_ENABLE_WAYLAND=1
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 

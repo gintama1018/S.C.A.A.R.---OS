@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+
+if [ "${1:-}" = "--list" ]; then
+  printf 'Lock Screen\nExit Sway Session\nReload Desktop Config\nReboot System\nPower Off\n'
+  exit 0
+fi
+
+choice="$(printf 'Lock Screen\nExit Sway Session\nReload Desktop Config\nReboot System\nPower Off\n' | fuzzel --dmenu --prompt='Power> ' --lines=5 || true)"
+
+case "$choice" in
+  "Lock Screen")
+    exec swaylock -f -c 0f1419
+    ;;
+  "Exit Sway Session")
+    exec swaymsg exit
+    ;;
+  "Reload Desktop Config")
+    exec swaymsg reload
+    ;;
+  "Reboot System")
+    exec /sbin/reboot
+    ;;
+  "Power Off")
+    exec /sbin/poweroff
+    ;;
+esac

@@ -1,0 +1,11 @@
+font=DejaVu Sans Mono 10
+background-color=#0f1419
+text-color=#e6edf3
+border-color=#58a6ff
+border-size=2
+border-radius=4
+padding=10
+default-timeout=3500
+layer=overlay
+anchor=top-right
+margin=36,12,0,0

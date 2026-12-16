@@ -40,7 +40,21 @@ window#waybar {
   color: #f2cc60;
 }
 
-#network, #cpu, #memory, #battery, #clock {
-  padding: 0 8px;
+#custom-volume, #network, #cpu, #memory, #battery, #clock, #custom-settings, #custom-power {
+  padding: 0 6px;
   color: #c9d1d9;
+}
+
+#custom-volume.muted {
+  color: #d29922;
+}
+
+#custom-settings {
+  color: #58a6ff;
+  font-weight: bold;
+}
+
+#custom-power {
+  color: #f85149;
+  font-weight: bold;
 }

@@ -20,15 +20,20 @@ input type:touchpad {
     dwt enabled
 }
 
-# Core Developer Keybinds
+# Core Developer & Desktop Keybinds
 bindsym $mod+Return exec $term
 bindsym $mod+d exec $menu
 bindsym $mod+b exec /usr/local/bin/scar-chromium
+bindsym $mod+f exec thunar
+bindsym $mod+k exec galculator
+bindsym $mod+c exec /usr/local/bin/scar-settings
+bindsym $mod+p exec /usr/local/bin/scar-power
+bindsym $mod+l exec swaylock -f -c 0f1419
 bindsym $mod+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym Mod4+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym $mod+n exec $term -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
 bindsym $mod+Shift+s exec sh -c 'grim -g "$(slurp)" - | wl-copy'
-bindsym Print exec grim "/tmp/screenshot-$(date +%Y%m%d-%H%M%S).png"
+bindsym Print exec sh -c 'f="/tmp/screenshot-$(date +%Y%m%d-%H%M%S).png"; grim "$f" && notify-send -u low -t 2500 "Screenshot Saved" "$f" >/dev/null 2>&1 || true'
 bindsym $mod+Shift+q kill
 bindsym $mod+Shift+r reload
 bindsym $mod+Shift+e exit
@@ -56,9 +61,13 @@ bindsym $mod+Shift+4 move container to workspace number 4
 
 floating_modifier $mod normal
 
+for_window [app_id="(?i).*(galculator|gsimplecal|pavucontrol|wdisplays).*"] floating enable
+for_window [title="S\.C\.A\.A\.R\. (Wi-Fi|Security Audit|Benchmark).*"] floating enable
+
 bar {
     swaybar_command waybar
 }
 
+exec mako
 exec /usr/local/bin/scar-audio-session
 exec $term
