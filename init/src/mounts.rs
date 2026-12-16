@@ -83,7 +83,7 @@ pub fn mount_early_filesystems() {
         "devpts",
         "/dev/pts",
         "devpts",
-        nosuid_nodev_noexec,
+        libc::MS_NOSUID | libc::MS_NOEXEC,
         Some("gid=5,mode=0620,ptmxmode=0666"),
     );
     mount_fs(

@@ -1,4 +1,6 @@
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export LANG="C.UTF-8"
+export LC_ALL="C.UTF-8"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
 export LIBSEAT_BACKEND="seatd"
 export SEATD_SOCK="/run/seatd.sock"

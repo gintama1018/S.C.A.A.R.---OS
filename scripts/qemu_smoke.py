@@ -200,6 +200,7 @@ def run_smoke_test(iso_path: str, mode: str, kvm_timeout_s: float, tcg_timeout_s
             ("/usr/local/bin/scar-chromium --dry-run | grep -q -- '--ozone-platform=wayland' && /usr/local/bin/scar-chromium --dry-run | grep -q -- '--disk-cache-dir=/tmp/chrome-cache' && ! /usr/local/bin/scar-chromium --dry-run | grep -q -- '--no-sandbox' && su -s /bin/sh dev -c 'unshare -Ur true' && printf 'P4_CHROME_%s\\n' OK", [r"^P4_CHROME_OK$", r"scar-os:.*#"]),
             ("printf '#include <stdio.h>\\nint main(void){puts(\"C_RUN_OK\");return 0;}\\n' > /tmp/p4.c && gcc /tmp/p4.c -o /tmp/p4 && /tmp/p4 | grep -qx 'C_RUN_OK' && node -e 'console.log(\"NODE_OK\")' | grep -qx 'NODE_OK' && command -v git cmake npm rg nvim tmux curl fuzzel wl-copy grim slurp brightnessctl >/dev/null && test -s /etc/ssl/certs/ca-certificates.crt && printf 'P4_DEV_%s\\n' OK", [r"^P4_DEV_OK$", r"scar-os:.*#"]),
             ("su -s /bin/sh dev -c '/usr/local/bin/scar-build cat /proc/self/cgroup' | grep -q 'devbuild\\.slice' && pgrep -x chronyd >/dev/null && { i=0; while [ $i -lt 10 ]; do pgrep -u dev -x pipewire >/dev/null && break; sleep 0.5; i=$((i+1)); done; pgrep -u dev -x pipewire >/dev/null; } && printf 'P4_SLICE_%s\\n' OK", [r"^P4_SLICE_OK$", r"scar-os:.*#"]),
+            ("grep ' /dev/pts devpts ' /proc/mounts | grep -vq 'nodev' && su -s /bin/bash dev -l -c 'printf \"%s\\n\" \"$LANG\"' | grep -qx 'C.UTF-8' && printf 'P4_PTY_%s\\n' OK", [r"^P4_PTY_OK$", r"scar-os:.*#"]),
         ]
 
         for shell_cmd, patterns in assertions:

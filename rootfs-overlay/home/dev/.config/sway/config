@@ -1,5 +1,6 @@
 # S.C.A.A.R. OS Phase 4 Sway Compositor Config
-set $mod Mod4
+# Use Mod1 (Alt) so Windows hosts running QEMU do not intercept Super shortcuts
+set $mod Mod1
 set $term foot
 set $menu fuzzel
 
@@ -24,6 +25,7 @@ bindsym $mod+Return exec $term
 bindsym $mod+d exec $menu
 bindsym $mod+b exec /usr/local/bin/scar-chromium
 bindsym $mod+Shift+d exec /usr/local/bin/scar-toggle-mode
+bindsym Mod4+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym $mod+n exec $term -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
 bindsym $mod+Shift+s exec sh -c 'grim -g "$(slurp)" - | wl-copy'
 bindsym Print exec grim "/tmp/screenshot-$(date +%Y%m%d-%H%M%S).png"

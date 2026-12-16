@@ -199,14 +199,14 @@ Configured at boot in [init/src/cgroups.rs](init/src/cgroups.rs) after enabling 
 
 | Shortcut / Action | Command Executed | Effect |
 | :--- | :--- | :--- |
-| `Mod + Return` | `foot` | Opens Wayland terminal |
-| `Mod + D` | `fuzzel` | Opens Wayland application launcher |
-| `Mod + B` | `/usr/local/bin/scar-chromium` | Launches Wayland-native sandboxed Chromium (`/tmp/chrome-cache`) |
-| `Mod + Shift + D` (or click bar badge) | `/usr/local/bin/scar-toggle-mode` | Toggles `auto <-> build-max` (with `bgbrowser.slice` freeze/unfreeze) |
-| `Mod + N` | `foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui` | Opens NetworkManager Wi-Fi TUI |
-| `Mod + Shift + S` / `Print` | `grim` + `slurp` + `wl-copy` | Captures region to clipboard or full screen to `/tmp/` |
+| `Alt + Return` | `foot` | Opens Wayland terminal (`Mod1` prevents Windows QEMU shortcut interception) |
+| `Alt + D` | `fuzzel` | Opens Wayland application launcher |
+| `Alt + B` | `/usr/local/bin/scar-chromium` | Launches Wayland-native sandboxed Chromium (`/tmp/chrome-cache`) |
+| `Alt + Shift + D` (or `Super + Shift + D` / bar badge) | `/usr/local/bin/scar-toggle-mode` | Toggles `auto <-> build-max` (with `bgbrowser.slice` freeze/unfreeze) |
+| `Alt + N` | `foot -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui` | Opens NetworkManager Wi-Fi TUI |
+| `Alt + Shift + S` / `Print` | `grim` + `slurp` + `wl-copy` | Captures region to clipboard or full screen to `/tmp/` |
 | `XF86Brightness` / `XF86Audio*` | `brightnessctl` / `wpctl` | Hardware backlight and PipeWire volume control |
-| `Mod + Shift + Q` / `Mod + Shift + E` | `kill` / `exit` | Closes focused window or exits Sway session |
+| `Alt + Shift + Q` / `Alt + Shift + E` | `kill` / `exit` | Closes focused window or exits Sway session |
 
 ---
 
