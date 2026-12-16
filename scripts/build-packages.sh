@@ -70,9 +70,18 @@ echo "[scar-pkg] Built tarball: $TAR_PATH"
 tar -tzf "$TAR_PATH" >/dev/null
 
 if command -v nfpm >/dev/null 2>&1; then
-  echo "[scar-pkg] Building .deb and .rpm via $(nfpm --version)..."
-  nfpm package -f "$ROOT_DIR/packaging/nfpm/nfpm.yaml" -p deb --target "$PKG_DIR/"
-  nfpm package -f "$ROOT_DIR/packaging/nfpm/nfpm.yaml" -p rpm --target "$PKG_DIR/"
+  echo "[scar-pkg] Building .deb and .rpm (version=${SCAR_PKG_VERSION})..."
+  NFPM_CFG="$ROOT_DIR/work/nfpm.rendered.yaml"
+  mkdir -p "$ROOT_DIR/work"
+  sed "s/^version: .*/version: \"${SCAR_PKG_VERSION}\"/" \
+    "$ROOT_DIR/packaging/nfpm/nfpm.yaml" > "$NFPM_CFG"
+
+  (
+    cd "$ROOT_DIR"
+    nfpm package -f "$NFPM_CFG" -p deb --target "$PKG_DIR/"
+    nfpm package -f "$NFPM_CFG" -p rpm --target "$PKG_DIR/"
+  )
+  rm -f "$NFPM_CFG"
 
   DEB_FILE="$(find "$PKG_DIR" -maxdepth 1 -name '*.deb' | head -n1)"
   RPM_FILE="$(find "$PKG_DIR" -maxdepth 1 -name '*.rpm' | head -n1)"

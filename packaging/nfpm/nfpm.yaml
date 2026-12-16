@@ -1,7 +1,7 @@
 name: "scx-scar"
 arch: "amd64"
 platform: "linux"
-version: "${SCAR_PKG_VERSION}"
+version: "0.6.0"
 release: "1"
 section: "admin"
 priority: "optional"
@@ -14,42 +14,42 @@ homepage: "https://github.com/gintama1018/S.C.A.A.R.---OS"
 license: "GPL-2.0"
 
 contents:
-  - src: "${ROOT_DIR}/out/scheduler/scx_scar"
+  - src: "out/scheduler/scx_scar"
     dst: "/usr/bin/scx_scar"
     file_info:
       mode: 0755
 
-  - src: "${ROOT_DIR}/out/scheduler/scar-ctl"
+  - src: "out/scheduler/scar-ctl"
     dst: "/usr/bin/scar-ctl"
     file_info:
       mode: 0755
 
-  - src: "${ROOT_DIR}/rootfs-overlay/usr/local/bin/scar-build"
+  - src: "rootfs-overlay/usr/local/bin/scar-build"
     dst: "/usr/bin/scar-build"
     file_info:
       mode: 0755
 
-  - src: "${ROOT_DIR}/packaging/systemd/scx_scar.service"
+  - src: "packaging/systemd/scx_scar.service"
     dst: "/usr/lib/systemd/system/scx_scar.service"
     file_info:
       mode: 0644
 
-  - src: "${ROOT_DIR}/packaging/systemd/scx_scar.default"
+  - src: "packaging/systemd/scx_scar.default"
     dst: "/etc/default/scx_scar"
     type: "config|noreplace"
     file_info:
       mode: 0644
 
-  - src: "${ROOT_DIR}/packaging/systemd/scx_loader.toml.example"
+  - src: "packaging/systemd/scx_loader.toml.example"
     dst: "/usr/share/doc/scx-scar/scx_loader.toml.example"
     file_info:
       mode: 0644
 
-  - src: "${ROOT_DIR}/README.md"
+  - src: "README.md"
     dst: "/usr/share/doc/scx-scar/README.md"
     file_info:
       mode: 0644
 
 scripts:
-  postinstall: "${ROOT_DIR}/packaging/scripts/postinstall.sh"
-  preremove: "${ROOT_DIR}/packaging/scripts/preremove.sh"
+  postinstall: "packaging/scripts/postinstall.sh"
+  preremove: "packaging/scripts/preremove.sh"
