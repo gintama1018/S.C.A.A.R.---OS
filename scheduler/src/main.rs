@@ -567,6 +567,7 @@ fn cmd_stats(args: &[String]) -> i32 {
 
     let mut prev: Option<(ScarStats, Instant)> = None;
     let mut sample = 0usize;
+    let mut stdout = std::io::stdout().lock();
     loop {
         sample += 1;
         let now = Instant::now();
@@ -587,7 +588,8 @@ fn cmd_stats(args: &[String]) -> i32 {
             (0, 0)
         };
 
-        println!(
+        if let Err(e) = writeln!(
+            stdout,
             "[{sample}] mode={mode} dispatch_total={} (+{disp_rate}/s) preempt_kicks={} (+{kick_rate}/s) enq(i/b/bg)={}/{}/{} anti_starve={}",
             st.dispatch_total,
             st.preempt_kicks,
@@ -595,8 +597,20 @@ fn cmd_stats(args: &[String]) -> i32 {
             st.enq_devbuild,
             st.enq_background,
             st.anti_starve_dispatches
-        );
-        let _ = std::io::stdout().flush();
+        ) {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                return 0;
+            }
+            eprintln!("[scar-ctl] ERROR: write stdout: {e}");
+            return 1;
+        }
+        if let Err(e) = stdout.flush() {
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                return 0;
+            }
+            eprintln!("[scar-ctl] ERROR: flush stdout: {e}");
+            return 1;
+        }
 
         if let Some(limit) = count {
             if sample >= limit {
@@ -925,6 +939,23 @@ fn is_disallowed_disk_mount(src: &str, target: &str) -> bool {
     prefixes.iter().any(|p| src.starts_with(p))
 }
 
+fn has_unprivileged_dev_user(passwd: &str) -> bool {
+    passwd.lines().any(|line| {
+        let mut cols = line.split(':');
+        let Some(name) = cols.next() else {
+            return false;
+        };
+        let _pw = cols.next();
+        let Some(uid) = cols.next().and_then(|s| s.parse::<u32>().ok()) else {
+            return false;
+        };
+        let Some(gid) = cols.next().and_then(|s| s.parse::<u32>().ok()) else {
+            return false;
+        };
+        name == "dev" && uid == 1000 && gid >= 1000
+    })
+}
+
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -1061,10 +1092,7 @@ fn cmd_audit(args: &[String]) -> i32 {
 
     // 7. Unprivileged desktop user and user namespace sandbox support
     let dev_exists = fs::read_to_string("/etc/passwd")
-        .map(|s| {
-            s.lines()
-                .any(|l| l.starts_with("dev:") && l.contains(":1000:1000:"))
-        })
+        .map(|s| has_unprivileged_dev_user(&s))
         .unwrap_or(false);
     let max_userns = read_trimmed("/proc/sys/user/max_user_namespaces")
         .and_then(|s| s.parse::<u64>().ok())
@@ -1279,5 +1307,15 @@ mod tests {
         assert!(is_disallowed_disk_mount("/dev/nvme0n1p3", "/mnt/win"));
         assert!(is_disallowed_disk_mount("/dev/sda2", "/media/usb"));
         assert!(is_disallowed_disk_mount("/dev/mapper/vg-root", "/host"));
+
+        assert!(has_unprivileged_dev_user(
+            "root:x:0:0:root:/root:/bin/bash\ndev:x:1000:1002::/home/dev:/bin/bash\n"
+        ));
+        assert!(has_unprivileged_dev_user(
+            "dev:x:1000:1000::/home/dev:/bin/bash\n"
+        ));
+        assert!(!has_unprivileged_dev_user(
+            "dev:x:0:0::/home/dev:/bin/bash\n"
+        ));
     }
 }
