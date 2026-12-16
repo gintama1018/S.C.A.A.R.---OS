@@ -227,13 +227,13 @@ Every push to `main` or manual dispatch of [build-os.yml](.github/workflows/buil
 - Verifies Phase 5 benchmark and resilience gates: `scar-ctl bench --quick` (wakeup latency percentiles under `devbuild.slice` saturation + parallel C compilation), live kernel fallback to EEVDF via `SysRq + S` followed by automatic `scar-init` recovery back to `scar` (`ops=scar`), and `scar-audit` / `scar-ctl audit --json` passing all 9 runtime security checks.
 - Verifies Desktop Essentials runtime: live `waybar` + `mako` processes running as `dev`, `thunar`, `galculator`, `gsimplecal`, `cal`, `bc`, `pavucontrol`, `wdisplays`, `imv`, `mousepad`, `swaylock`, `xarchiver`, `scar-settings`, `scar-power`, `scar-volumebar`, `Asia/Kolkata` timezone, and zero `pam_systemd.so` entries in `/etc/pam.d/`.
 
-Artifacts (`scar-os-amd64.iso`, `SHA256SUMS`, `kernel.release`, `config`) are uploaded as `scar-os-amd64-iso`.
+Artifacts (`scar-os-amd64.iso`, `SHA256SUMS`, `kernel.release`, `config`) are uploaded as `scar-os-amd64-iso` on every run. Pushing a version tag (`v*`) or dispatching [build-os.yml](.github/workflows/build-os.yml) with `release_tag` automatically creates a public GitHub Release attaching `scar-os-amd64.iso`, `SHA256SUMS`, `kernel.release`, and `scar-kernel.config` once both BIOS and UEFI smoke tests pass.
 
 ---
 
 ## 10. Booting & Testing `scar-os-amd64.iso` Locally
 
-Download the `scar-os-amd64-iso` artifact from GitHub Actions, verify its checksum (`sha256sum -c SHA256SUMS`), and boot directly in RAM without creating a virtual disk image:
+Download `scar-os-amd64.iso` and `SHA256SUMS` from the [GitHub Releases page](https://github.com/gintama1018/S.C.A.A.R.---OS/releases) (or the `scar-os-amd64-iso` Actions artifact), verify checksums (`sha256sum -c SHA256SUMS`), and boot directly in RAM without creating a virtual disk image:
 
 ```bash
 # Linux (with KVM hardware acceleration)
@@ -337,5 +337,5 @@ sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync
 | **Phase 3** | Mesa/Vulkan GPU stack, Wi-Fi firmware, `udev`, `dbus`, `seatd`, `NetworkManager`, `sway` + `waybar` + `foot` | Complete (`phase3-green`) |
 | **Phase 4** | Native Wayland Chromium, full dev toolchain, PipeWire/fuzzel/tools, automatic slice placement | Complete (`phase4-green`) |
 | **Phase 5** | `scar-ctl bench`/`audit`/`--watch`, compact bar, EEVDF fallback + `scar-init` recovery | Complete (`phase5-green`) |
-| **Desktop** | Wayland desktop essentials (`thunar`, `galculator`, `gsimplecal`, `mako`, `pavucontrol`, `wdisplays`, `swaylock`, `scar-settings`, `scar-power`, IST clock) | Implemented (CI verification active) |
-| **Phase 6** | Live hardware USB demo validation & release packaging | Planned |
+| **Desktop** | Wayland desktop essentials (`thunar`, `galculator`, `gsimplecal`, `mako`, `pavucontrol`, `wdisplays`, `swaylock`, `scar-settings`, `scar-power`, IST clock) | Complete (`desktop-green`) |
+| **Phase 6** | Automated GitHub Releases (`v*`), live hardware USB demo validation & benchmark comparison | Release CI automated; USB demo pending |

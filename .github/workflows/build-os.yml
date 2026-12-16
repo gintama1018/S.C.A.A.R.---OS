@@ -2,10 +2,20 @@ name: Build S.C.A.A.R. OS ISO
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional version tag to publish a GitHub Release (e.g. v0.5.0)"
+        required: false
+        default: ""
+        type: string
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
+
+permissions:
+  contents: write
 
 env:
   CCACHE_DIR: ${{ github.workspace }}/build/ccache
@@ -129,3 +139,112 @@ jobs:
             out/kernel/kernel.release
             out/kernel/config
           retention-days: 7
+
+      - name: Publish GitHub Release
+        if: >-
+          success() && (
+            startsWith(github.ref, 'refs/tags/v') ||
+            (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+          )
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAG="$REF_NAME"
+          else
+            TAG="$TAG_INPUT"
+          fi
+          case "$TAG" in
+            v*) ;;
+            *)
+              echo "ERROR: Release tag must start with 'v' (got '$TAG')" >&2
+              exit 1
+              ;;
+          esac
+
+          cp out/kernel/kernel.release out/kernel.release
+          cp out/kernel/config out/scar-kernel.config
+          (
+            cd out
+            sha256sum scar-os-amd64.iso kernel.release scar-kernel.config > SHA256SUMS
+          )
+
+          export TAG
+          export KREL="$(cat out/kernel.release 2>/dev/null || echo '6.12.122-gintama')"
+          export ISO_SIZE="$(du -h out/scar-os-amd64.iso | awk '{print $1}')"
+          export SQUASH_SIZE="$(du -h out/rootfs.squashfs | awk '{print $1}')"
+          export SHA_ISO="$(awk '/scar-os-amd64\.iso$/ {print $1}' out/SHA256SUMS)"
+
+          python3 - <<'PY' > out/RELEASE_NOTES.md
+          import os
+          import textwrap
+
+          tag = os.environ["TAG"]
+          krel = os.environ["KREL"]
+          iso_size = os.environ["ISO_SIZE"]
+          squash_size = os.environ["SQUASH_SIZE"]
+          sha_iso = os.environ["SHA_ISO"]
+          body = textwrap.dedent(f"""
+              ## S.C.A.A.R. OS `{tag}` -- Scheduler-Controlled Adaptive Runtime
+
+              Built and verified automatically in GitHub Actions across **BIOS (SeaBIOS)** and **UEFI (OVMF)** QEMU boot tests.
+
+              ### Build Artifacts
+              - **ISO (`scar-os-amd64.iso`):** {iso_size}
+              - **Rootfs SquashFS (`zstd`):** {squash_size}
+              - **Kernel (`6.12` LTS):** `{krel}`
+              - **SHA-256 (`scar-os-amd64.iso`):** `{sha_iso}`
+
+              ### Quick Verification & Boot
+              ```bash
+              sha256sum -c SHA256SUMS
+              qemu-system-x86_64 -enable-kvm -cpu host -m 2048M -smp 4 -cdrom scar-os-amd64.iso -boot d -vga virtio
+              ```
+
+              ```powershell
+              # Windows QEMU
+              qemu-system-x86_64.exe -m 2048M -smp 2 -cdrom scar-os-amd64.iso -boot d -vga virtio
+              ```
+
+              - **Live USB (`Linux`):** `sudo dd if=scar-os-amd64.iso of=/dev/sdX bs=4M status=progress oflag=sync` (boot with UEFI Secure Boot disabled on real hardware).
+              - **Default Desktop:** User `dev` (password `scar`), timezone `Asia/Kolkata`, `PID 1: scar-init`, `sched_ext: scx_scar`.
+              - **Hotkeys:** `Alt+Return` terminal, `Alt+D` launcher, `Alt+F` Thunar files, `Alt+K` Galculator, `Alt+B` Chromium, `Alt+C` Settings, `Alt+P` Power menu, `Alt+N` Wi-Fi, `Alt+Shift+D` mode toggle.
+          """).lstrip()
+          print(body, end="")
+          PY
+
+          if gh release view "$TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "$GH_REPO" --clobber \
+              out/scar-os-amd64.iso \
+              out/SHA256SUMS \
+              out/kernel.release \
+              out/scar-kernel.config
+            gh release edit "$TAG" --repo "$GH_REPO" \
+              --title "S.C.A.A.R. OS ${TAG}" \
+              --notes-file out/RELEASE_NOTES.md
+          else
+            if [ "$REF_TYPE" = "tag" ]; then
+              gh release create "$TAG" --repo "$GH_REPO" \
+                --verify-tag \
+                --title "S.C.A.A.R. OS ${TAG}" \
+                --notes-file out/RELEASE_NOTES.md \
+                out/scar-os-amd64.iso \
+                out/SHA256SUMS \
+                out/kernel.release \
+                out/scar-kernel.config
+            else
+              gh release create "$TAG" --repo "$GH_REPO" \
+                --target "$TARGET_SHA" \
+                --title "S.C.A.A.R. OS ${TAG}" \
+                --notes-file out/RELEASE_NOTES.md \
+                out/scar-os-amd64.iso \
+                out/SHA256SUMS \
+                out/kernel.release \
+                out/scar-kernel.config
+            fi
+          fi
