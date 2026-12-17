@@ -128,6 +128,8 @@ pub fn bind_control_socket() -> Option<UnixListener> {
 }
 
 pub fn handle_client(mut stream: UnixStream, status_summary: &str) -> Option<ControlCommand> {
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(250)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_millis(250)));
     let peer_uid = get_peer_uid(&stream);
     let mut line = String::new();
     let mut reader = BufReader::new(&stream);

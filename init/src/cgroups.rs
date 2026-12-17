@@ -9,6 +9,7 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 pub struct SliceLimits {
     pub interactive_low_bytes: u64,
     pub devbuild_high_bytes: u64,
+    pub bgbrowser_high_bytes: u64,
     pub system_min_bytes: u64,
 }
 
@@ -17,10 +18,12 @@ pub fn compute_slice_limits(mem_total_bytes: u64) -> SliceLimits {
     let quarter = mem_total_bytes / 4;
     let interactive_low = quarter.min(one_gib).max(64 * 1024 * 1024);
     let devbuild_high = (mem_total_bytes * 3) / 4;
+    let bgbrowser_high = (mem_total_bytes / 2).max(96 * 1024 * 1024);
     let system_min = (128 * 1024 * 1024).min(mem_total_bytes / 4);
     SliceLimits {
         interactive_low_bytes: interactive_low,
         devbuild_high_bytes: devbuild_high,
+        bgbrowser_high_bytes: bgbrowser_high,
         system_min_bytes: system_min,
     }
 }
@@ -93,6 +96,10 @@ pub fn setup_cgroups() {
 
     write_cg(&bgbrowser_slice.join("cpu.weight"), "20");
     write_cg(&bgbrowser_slice.join("io.weight"), "50");
+    write_cg(
+        &bgbrowser_slice.join("memory.high"),
+        &limits.bgbrowser_high_bytes.to_string(),
+    );
 
     // Place PID 1 itself into system.slice
     write_cg(&system_slice.join("cgroup.procs"), "1");
@@ -143,13 +150,17 @@ pub fn is_devbuild_comm(comm: &str) -> bool {
             | "clang++"
             | "make"
             | "cmake"
+            | "meson"
             | "ninja"
             | "cargo"
             | "rustc"
             | "ld"
             | "lld"
             | "ld.lld"
+            | "mold"
             | "npm"
+            | "pnpm"
+            | "bun"
             | "vite"
             | "webpack"
             | "esbuild"
@@ -260,11 +271,13 @@ mod tests {
         let small = compute_slice_limits(512 * 1024 * 1024);
         assert_eq!(small.interactive_low_bytes, 128 * 1024 * 1024);
         assert_eq!(small.devbuild_high_bytes, 384 * 1024 * 1024);
+        assert_eq!(small.bgbrowser_high_bytes, 256 * 1024 * 1024);
         assert_eq!(small.system_min_bytes, 128 * 1024 * 1024);
 
         let large = compute_slice_limits(8 * 1024 * 1024 * 1024);
         assert_eq!(large.interactive_low_bytes, 1024 * 1024 * 1024);
         assert_eq!(large.devbuild_high_bytes, 6 * 1024 * 1024 * 1024);
+        assert_eq!(large.bgbrowser_high_bytes, 4 * 1024 * 1024 * 1024);
         assert_eq!(large.system_min_bytes, 128 * 1024 * 1024);
     }
 

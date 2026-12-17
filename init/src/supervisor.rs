@@ -226,7 +226,8 @@ impl Supervisor {
                 }
             }
         }
-        min_ms.unwrap_or(1000)
+        // Align idle wakeup cadence with the 3s cgroup reconciliation interval
+        min_ms.unwrap_or(3000)
     }
 
     pub fn running_summary(&self) -> String {

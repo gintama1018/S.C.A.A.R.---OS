@@ -155,7 +155,10 @@ pub fn mode_name(mode: u32) -> &'static str {
     }
 }
 
-pub fn config_for_mode(mode_str: &str) -> Result<ScarConfig, String> {
+pub fn merge_cfg_for_mode(
+    existing: Option<ScarConfig>,
+    mode_str: &str,
+) -> Result<ScarConfig, String> {
     let mode = match mode_str {
         "auto" => MODE_AUTO,
         "build-max" => MODE_BUILD_MAX,
@@ -166,14 +169,16 @@ pub fn config_for_mode(mode_str: &str) -> Result<ScarConfig, String> {
             ));
         }
     };
-    Ok(ScarConfig {
+    let mut cfg = existing.unwrap_or(ScarConfig {
         mode,
         reserved: 0,
         slice_interactive_ns: SLICE_INTERACTIVE_NS,
         slice_devbuild_ns: SLICE_DEVBUILD_NS,
         slice_background_ns: SLICE_BACKGROUND_NS,
         bg_starvation_ns: BG_STARVATION_NS,
-    })
+    });
+    cfg.mode = mode;
+    Ok(cfg)
 }
 
 pub fn read_cfg() -> Result<ScarConfig, String> {
@@ -382,10 +387,29 @@ mod tests {
 
     #[test]
     fn validates_mode_presets_and_abi_sizes() {
-        assert_eq!(config_for_mode("auto").unwrap().mode, MODE_AUTO);
-        assert_eq!(config_for_mode("build-max").unwrap().mode, MODE_BUILD_MAX);
-        assert_eq!(config_for_mode("battery").unwrap().mode, MODE_BATTERY);
-        assert!(config_for_mode("turbo").is_err());
+        assert_eq!(merge_cfg_for_mode(None, "auto").unwrap().mode, MODE_AUTO);
+        assert_eq!(
+            merge_cfg_for_mode(None, "build-max").unwrap().mode,
+            MODE_BUILD_MAX
+        );
+        assert_eq!(
+            merge_cfg_for_mode(None, "battery").unwrap().mode,
+            MODE_BATTERY
+        );
+        assert!(merge_cfg_for_mode(None, "turbo").is_err());
+
+        let custom = ScarConfig {
+            mode: MODE_AUTO,
+            reserved: 0,
+            slice_interactive_ns: 1_500_000,
+            slice_devbuild_ns: 12_000_000,
+            slice_background_ns: 5_000_000,
+            bg_starvation_ns: 120_000_000,
+        };
+        let merged = merge_cfg_for_mode(Some(custom), "build-max").unwrap();
+        assert_eq!(merged.mode, MODE_BUILD_MAX);
+        assert_eq!(merged.slice_interactive_ns, 1_500_000);
+        assert_eq!(merged.slice_devbuild_ns, 12_000_000);
 
         assert_eq!(std::mem::size_of::<ScarConfig>(), 40);
         assert_eq!(std::mem::size_of::<ScarStats>(), 72);

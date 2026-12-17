@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::bpf::{
-    bpf_map_update, bpf_obj_get, config_for_mode, has_tool_in_path, mode_name, read_cfg,
+    bpf_map_update, bpf_obj_get, has_tool_in_path, merge_cfg_for_mode, mode_name, read_cfg,
     read_trimmed, write_cfg, ScarStats, PIN_CGROUP_TIER_MAP, TIER_BACKGROUND, TIER_DEVBUILD,
     TIER_INTERACTIVE,
 };
@@ -275,7 +275,7 @@ pub fn cmd_status(json: bool) -> i32 {
 }
 
 pub fn cmd_mode(target_mode: &str) -> i32 {
-    let cfg = match config_for_mode(target_mode) {
+    let cfg = match merge_cfg_for_mode(read_cfg().ok(), target_mode) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("[scar-ctl] ERROR: {e}");

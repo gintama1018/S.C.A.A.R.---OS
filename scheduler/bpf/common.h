@@ -36,6 +36,7 @@
 #define SCAR_BG_STARVATION_NS       100000000ULL
 #define SCAR_DEVBUILD_STARVATION_NS 200000000ULL
 #define SCAR_BG_DRAIN_STEP_NS        10000000ULL
+#define SCAR_STARVE_REFRESH_NS       25000000ULL
 
 /* Burst heuristic threshold: tasks sleeping after < 500 us get interactive boost */
 #define SCAR_BURST_THRESHOLD_NS     500000ULL

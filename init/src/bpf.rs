@@ -180,14 +180,15 @@ pub fn set_mode(raw_mode: &str) -> Result<String, String> {
         _ => return Err(format!("invalid mode '{raw_mode}'")),
     };
 
-    let cfg = ScarConfig {
+    let mut cfg = read_cfg().unwrap_or(ScarConfig {
         mode: mode_val,
         reserved: 0,
         slice_interactive_ns: SLICE_INTERACTIVE_NS,
         slice_devbuild_ns: SLICE_DEVBUILD_NS,
         slice_background_ns: SLICE_BACKGROUND_NS,
         bg_starvation_ns: BG_STARVATION_NS,
-    };
+    });
+    cfg.mode = mode_val;
 
     let fd = bpf_obj_get(PIN_CFG_PATH)?;
     let val_bytes = unsafe {

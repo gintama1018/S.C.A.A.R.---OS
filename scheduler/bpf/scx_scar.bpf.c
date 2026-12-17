@@ -125,17 +125,21 @@ static __always_inline u8 classify_comm(struct task_struct *p)
         COMM_IS(comm, "g++") ||
         COMM_IS(comm, "make") ||
         COMM_IS(comm, "cmake") ||
+        COMM_IS(comm, "meson") ||
         COMM_IS(comm, "ninja") ||
         COMM_IS(comm, "rustc") ||
         COMM_IS(comm, "cargo") ||
         COMM_IS(comm, "node") ||
+        COMM_IS(comm, "bun") ||
+        COMM_IS(comm, "pnpm") ||
         COMM_IS(comm, "vite") ||
         COMM_IS(comm, "webpack") ||
         COMM_IS(comm, "esbuild") ||
         COMM_IS(comm, "tsc") ||
         COMM_IS(comm, "ld") ||
         COMM_IS(comm, "lld") ||
-        COMM_IS(comm, "ld.lld")) {
+        COMM_IS(comm, "ld.lld") ||
+        COMM_IS(comm, "mold")) {
         return SCAR_TIER_DEVBUILD;
     }
 
@@ -227,7 +231,31 @@ static __always_inline u8 classify_task_in_rq(struct task_struct *p, struct task
     return tier;
 }
 
-static __always_inline void kick_non_interactive_cpu(struct task_struct *p, struct scar_stats *st)
+static __always_inline u8 classify_cached_tier(struct task_struct *p, struct task_ctx *tctx)
+{
+    u8 tier = SCAR_TIER_UNSET;
+
+    if (tctx) {
+        if (tctx->last_tier != SCAR_TIER_UNSET)
+            return tctx->last_tier;
+        if (tctx->comm_tier != SCAR_TIER_UNSET)
+            tier = tctx->comm_tier;
+        else if (tctx->burst_boost)
+            tier = SCAR_TIER_INTERACTIVE;
+    }
+
+    if (tier == SCAR_TIER_UNSET) {
+        u32 pflags = BPF_CORE_READ(p, flags);
+        if (pflags & 0x00200000U /* PF_KTHREAD */)
+            tier = SCAR_TIER_INTERACTIVE;
+    }
+
+    if (tctx && tier != SCAR_TIER_UNSET)
+        tctx->last_tier = tier;
+    return tier;
+}
+
+static __always_inline void kick_non_interactive_cpu(struct task_struct *p)
 {
     s32 prev_cpu = scx_bpf_task_cpu(p);
     u8 prev_tier = get_cpu_tier(prev_cpu);
@@ -235,6 +263,7 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
         /* Clear cpu_tier_map before IPI so concurrent interactive wakeups target other busy CPUs */
         set_cpu_tier(prev_cpu, SCAR_TIER_UNSET);
         scx_bpf_kick_cpu(prev_cpu, SCX_KICK_PREEMPT);
+        struct scar_stats *st = get_stats();
         if (st)
             st->preempt_kicks++;
         return;
@@ -246,10 +275,13 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
 
     s32 cpu;
     bpf_for(cpu, 0, nr_cpus) {
+        if (cpu == prev_cpu)
+            continue;
         u8 t = get_cpu_tier(cpu);
         if (t > SCAR_TIER_INTERACTIVE) {
             set_cpu_tier(cpu, SCAR_TIER_UNSET);
             scx_bpf_kick_cpu(cpu, SCX_KICK_PREEMPT);
+            struct scar_stats *st = get_stats();
             if (st)
                 st->preempt_kicks++;
             return;
@@ -298,10 +330,9 @@ s32 BPF_STRUCT_OPS(scar_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
     if (is_idle) {
         struct scar_config *cfg = get_cfg();
         struct task_ctx *tctx = get_task_ctx(p, false);
-        u8 tier = (tctx && tctx->last_tier != SCAR_TIER_UNSET)
-            ? tctx->last_tier
-            : ((tctx && tctx->comm_tier != SCAR_TIER_UNSET) ? tctx->comm_tier : SCAR_TIER_INTERACTIVE);
-        u64 slice = slice_for_tier(cfg, tier);
+        u8 resolved = classify_cached_tier(p, tctx);
+        u8 slice_tier = (resolved != SCAR_TIER_UNSET) ? resolved : SCAR_TIER_INTERACTIVE;
+        u64 slice = slice_for_tier(cfg, slice_tier);
 
         scx_bpf_dispatch(p, SCX_DSQ_LOCAL, slice, 0);
 
@@ -317,6 +348,18 @@ static __always_inline u64 next_starve_timestamp(u64 now, u64 starve_ns)
 {
     u64 keep = starve_ns > SCAR_BG_DRAIN_STEP_NS ? (starve_ns - SCAR_BG_DRAIN_STEP_NS) : 0;
     return now > keep ? (now - keep) : now;
+}
+
+static __always_inline u64 refresh_queue_since_val(u64 prev, u64 dsq_id)
+{
+    if (scx_bpf_dsq_nr_queued(dsq_id) > 0) {
+        u64 now = bpf_ktime_get_ns();
+        /* Coalesce updates to avoid cross-core cacheline bouncing on busy builds */
+        if (prev == 0 || now < prev || (now - prev) >= SCAR_STARVE_REFRESH_NS)
+            return now;
+        return prev;
+    }
+    return 0;
 }
 
 void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
@@ -335,7 +378,7 @@ void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
 
         u32 mode = cfg ? cfg->mode : SCAR_MODE_AUTO;
         if (mode != SCAR_MODE_BATTERY && (enq_flags & SCX_ENQ_WAKEUP))
-            kick_non_interactive_cpu(p, st);
+            kick_non_interactive_cpu(p);
     } else if (tier == SCAR_TIER_DEVBUILD) {
         if (devbuild_queue_since_ns == 0)
             devbuild_queue_since_ns = bpf_ktime_get_ns();
@@ -353,12 +396,13 @@ void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
 
 void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
 {
+    u64 now = 0;
     u64 bg_since = bg_queue_since_ns;
     if (bg_since != 0) {
         if (scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0) {
             struct scar_config *cfg = get_cfg();
             u64 starve_ns = (cfg && cfg->bg_starvation_ns) ? cfg->bg_starvation_ns : SCAR_BG_STARVATION_NS;
-            u64 now = bpf_ktime_get_ns();
+            now = bpf_ktime_get_ns();
             if (now > bg_since && (now - bg_since) >= starve_ns) {
                 if (scx_bpf_consume(DSQ_BACKGROUND)) {
                     bg_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0
@@ -380,7 +424,8 @@ void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
     u64 db_since = devbuild_queue_since_ns;
     if (db_since != 0) {
         if (scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0) {
-            u64 now = bpf_ktime_get_ns();
+            if (now == 0)
+                now = bpf_ktime_get_ns();
             if (now > db_since && (now - db_since) >= SCAR_DEVBUILD_STARVATION_NS) {
                 if (scx_bpf_consume(DSQ_DEVBUILD)) {
                     devbuild_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0
@@ -407,11 +452,10 @@ void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
     }
 
     if (scx_bpf_consume(DSQ_DEVBUILD)) {
-        if (scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0) {
-            devbuild_queue_since_ns = bpf_ktime_get_ns();
-        } else if (devbuild_queue_since_ns != 0) {
-            devbuild_queue_since_ns = 0;
-        }
+        u64 db_prev = devbuild_queue_since_ns;
+        u64 db_next = refresh_queue_since_val(db_prev, DSQ_DEVBUILD);
+        if (db_next != db_prev)
+            devbuild_queue_since_ns = db_next;
         struct scar_stats *st = get_stats();
         if (st)
             st->dispatch_total++;
@@ -419,11 +463,10 @@ void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
     }
 
     if (scx_bpf_consume(DSQ_BACKGROUND)) {
-        if (scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0) {
-            bg_queue_since_ns = bpf_ktime_get_ns();
-        } else if (bg_queue_since_ns != 0) {
-            bg_queue_since_ns = 0;
-        }
+        u64 bg_prev = bg_queue_since_ns;
+        u64 bg_next = refresh_queue_since_val(bg_prev, DSQ_BACKGROUND);
+        if (bg_next != bg_prev)
+            bg_queue_since_ns = bg_next;
         struct scar_stats *st = get_stats();
         if (st)
             st->dispatch_total++;
@@ -436,11 +479,15 @@ void BPF_STRUCT_OPS(scar_running, struct task_struct *p)
 {
     s32 cpu = scx_bpf_task_cpu(p);
     struct task_ctx *tctx = get_task_ctx(p, false);
-    u8 tier = (tctx && tctx->last_tier != SCAR_TIER_UNSET) ? tctx->last_tier : SCAR_TIER_BACKGROUND;
-    set_cpu_tier(cpu, tier);
-
-    if (tctx)
+    u8 tier = SCAR_TIER_BACKGROUND;
+    if (tctx) {
+        if (tctx->last_tier != SCAR_TIER_UNSET)
+            tier = tctx->last_tier;
+        else if (tctx->comm_tier != SCAR_TIER_UNSET)
+            tier = tctx->comm_tier;
         tctx->run_start_ns = bpf_ktime_get_ns();
+    }
+    set_cpu_tier(cpu, tier);
 }
 
 void BPF_STRUCT_OPS(scar_stopping, struct task_struct *p, bool runnable)

@@ -183,6 +183,9 @@ pub fn cmd_bench(quick: bool) -> i32 {
 
     // Ensure benchmark controller stays in interactive.slice while load workers run in devbuild.slice
     let _ = send_init_ipc(&format!("ATTACH_INTERACTIVE {}", process::id()));
+    unsafe {
+        libc::prctl(libc::PR_SET_TIMERSLACK, 1, 0, 0, 0);
+    }
 
     let before_stats = read_stats_any().ok();
     let samples = if quick { 60 } else { 200 };

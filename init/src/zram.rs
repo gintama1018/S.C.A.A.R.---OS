@@ -29,6 +29,12 @@ pub fn read_mem_total_bytes() -> u64 {
     512 * 1024 * 1024
 }
 
+pub fn compute_zram_disksize(mem_total_bytes: u64) -> u64 {
+    let min_bytes = 64 * 1024 * 1024;
+    let max_bytes = 4 * 1024 * 1024 * 1024;
+    ((mem_total_bytes * 3) / 4).clamp(min_bytes, max_bytes)
+}
+
 pub fn setup_zram() {
     let zram_sys = Path::new("/sys/block/zram0");
     if !zram_sys.exists() {
@@ -37,7 +43,7 @@ pub fn setup_zram() {
     }
 
     let mem_bytes = read_mem_total_bytes();
-    let zram_bytes = (mem_bytes / 2).max(64 * 1024 * 1024);
+    let zram_bytes = compute_zram_disksize(mem_bytes);
 
     if let Err(e) = fs::write(zram_sys.join("comp_algorithm"), "zstd") {
         eprintln!("[scar-init] NOTE: zram0 comp_algorithm write: {e}");
@@ -78,4 +84,23 @@ pub fn setup_zram() {
 pub fn teardown_swap() {
     let swapoff_bin = resolve_bin("swapoff");
     let _ = Command::new(&swapoff_bin).arg("/dev/zram0").status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_bounded_zram_disksize() {
+        assert_eq!(compute_zram_disksize(512 * 1024 * 1024), 384 * 1024 * 1024);
+        assert_eq!(
+            compute_zram_disksize(2 * 1024 * 1024 * 1024),
+            1536 * 1024 * 1024
+        );
+        assert_eq!(
+            compute_zram_disksize(16 * 1024 * 1024 * 1024),
+            4 * 1024 * 1024 * 1024
+        );
+        assert_eq!(compute_zram_disksize(32 * 1024 * 1024), 64 * 1024 * 1024);
+    }
 }
