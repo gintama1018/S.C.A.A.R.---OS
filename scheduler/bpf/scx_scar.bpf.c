@@ -44,11 +44,16 @@ struct {
     __type(value, struct scar_stats);
 } scar_stats SEC(".maps");
 
+struct cpu_tier_slot {
+    __u8 tier;
+    __u8 pad[63];
+};
+
 struct {
     __uint(type, BPF_MAP_TYPE_ARRAY);
     __uint(max_entries, SCAR_MAX_CPUS);
     __type(key, __u32);
-    __type(value, __u8);
+    __type(value, struct cpu_tier_slot);
 } cpu_tier_map SEC(".maps");
 
 struct {
@@ -58,8 +63,9 @@ struct {
     __type(value, struct task_ctx);
 } task_ctx_map SEC(".maps");
 
-/* Tracks oldest pending task timestamp in DSQ_BACKGROUND for anti-starvation */
-static volatile u64 bg_queue_since_ns = 0;
+/* Tracks oldest pending task timestamp per lower-priority DSQ on separate cachelines */
+static volatile u64 devbuild_queue_since_ns __attribute__((aligned(64))) = 0;
+static volatile u64 bg_queue_since_ns __attribute__((aligned(64))) = 0;
 
 static __always_inline struct scar_config *get_cfg(void)
 {
@@ -78,7 +84,9 @@ static __always_inline void set_cpu_tier(s32 cpu, u8 tier)
     if (cpu < 0 || cpu >= SCAR_MAX_CPUS)
         return;
     u32 key = (u32)cpu;
-    bpf_map_update_elem(&cpu_tier_map, &key, &tier, BPF_ANY);
+    struct cpu_tier_slot *slot = bpf_map_lookup_elem(&cpu_tier_map, &key);
+    if (slot && slot->tier != tier)
+        slot->tier = tier;
 }
 
 static __always_inline u8 get_cpu_tier(s32 cpu)
@@ -86,8 +94,8 @@ static __always_inline u8 get_cpu_tier(s32 cpu)
     if (cpu < 0 || cpu >= SCAR_MAX_CPUS)
         return SCAR_TIER_UNSET;
     u32 key = (u32)cpu;
-    u8 *val = bpf_map_lookup_elem(&cpu_tier_map, &key);
-    return val ? *val : SCAR_TIER_UNSET;
+    struct cpu_tier_slot *slot = bpf_map_lookup_elem(&cpu_tier_map, &key);
+    return slot ? slot->tier : SCAR_TIER_UNSET;
 }
 
 static __always_inline bool comm_eq(const char comm[16], const char *lit, int len)
@@ -196,6 +204,10 @@ static __always_inline u8 classify_task_in_rq(struct task_struct *p, struct task
             tier = *mapped;
     }
 
+    /* Route compilers/bundlers out of interactive shells immediately unless explicitly in bgbrowser */
+    if (tier != SCAR_TIER_BACKGROUND && tctx && tctx->comm_tier == SCAR_TIER_DEVBUILD)
+        tier = SCAR_TIER_DEVBUILD;
+
     if (tier == SCAR_TIER_UNSET && tctx && tctx->comm_tier != SCAR_TIER_UNSET)
         tier = tctx->comm_tier;
 
@@ -229,8 +241,8 @@ static __always_inline void kick_non_interactive_cpu(struct task_struct *p, stru
     }
 
     s32 nr_cpus = scx_bpf_nr_cpu_ids();
-    if (nr_cpus > 64)
-        nr_cpus = 64;
+    if (nr_cpus > SCAR_MAX_SCAN_CPUS)
+        nr_cpus = SCAR_MAX_SCAN_CPUS;
 
     s32 cpu;
     bpf_for(cpu, 0, nr_cpus) {
@@ -301,6 +313,12 @@ s32 BPF_STRUCT_OPS(scar_select_cpu, struct task_struct *p, s32 prev_cpu, u64 wak
     return cpu;
 }
 
+static __always_inline u64 next_starve_timestamp(u64 now, u64 starve_ns)
+{
+    u64 keep = starve_ns > SCAR_BG_DRAIN_STEP_NS ? (starve_ns - SCAR_BG_DRAIN_STEP_NS) : 0;
+    return now > keep ? (now - keep) : now;
+}
+
 void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
 {
     struct scar_config *cfg = get_cfg();
@@ -319,6 +337,8 @@ void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
         if (mode != SCAR_MODE_BATTERY && (enq_flags & SCX_ENQ_WAKEUP))
             kick_non_interactive_cpu(p, st);
     } else if (tier == SCAR_TIER_DEVBUILD) {
+        if (devbuild_queue_since_ns == 0)
+            devbuild_queue_since_ns = bpf_ktime_get_ns();
         scx_bpf_dispatch(p, DSQ_DEVBUILD, slice, enq_flags);
         if (st)
             st->enq_devbuild++;
@@ -333,39 +353,78 @@ void BPF_STRUCT_OPS(scar_enqueue, struct task_struct *p, u64 enq_flags)
 
 void BPF_STRUCT_OPS(scar_dispatch, s32 cpu, struct task_struct *prev)
 {
-    struct scar_config *cfg = get_cfg();
-    struct scar_stats *st = get_stats();
-    u64 starve_ns = (cfg && cfg->bg_starvation_ns) ? cfg->bg_starvation_ns : SCAR_BG_STARVATION_NS;
-
-    u64 since = bg_queue_since_ns;
-    if (since != 0 && scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0) {
-        u64 now = bpf_ktime_get_ns();
-        if (now > since && (now - since) >= starve_ns) {
-            if (scx_bpf_consume(DSQ_BACKGROUND)) {
-                bg_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0 ? now : 0;
-                if (st) {
-                    st->anti_starve_dispatches++;
-                    st->dispatch_total++;
+    u64 bg_since = bg_queue_since_ns;
+    if (bg_since != 0) {
+        if (scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0) {
+            struct scar_config *cfg = get_cfg();
+            u64 starve_ns = (cfg && cfg->bg_starvation_ns) ? cfg->bg_starvation_ns : SCAR_BG_STARVATION_NS;
+            u64 now = bpf_ktime_get_ns();
+            if (now > bg_since && (now - bg_since) >= starve_ns) {
+                if (scx_bpf_consume(DSQ_BACKGROUND)) {
+                    bg_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0
+                        ? next_starve_timestamp(now, starve_ns)
+                        : 0;
+                    struct scar_stats *st = get_stats();
+                    if (st) {
+                        st->anti_starve_dispatches++;
+                        st->dispatch_total++;
+                    }
+                    return;
                 }
-                return;
             }
+        } else {
+            bg_queue_since_ns = 0;
+        }
+    }
+
+    u64 db_since = devbuild_queue_since_ns;
+    if (db_since != 0) {
+        if (scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0) {
+            u64 now = bpf_ktime_get_ns();
+            if (now > db_since && (now - db_since) >= SCAR_DEVBUILD_STARVATION_NS) {
+                if (scx_bpf_consume(DSQ_DEVBUILD)) {
+                    devbuild_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0
+                        ? next_starve_timestamp(now, SCAR_DEVBUILD_STARVATION_NS)
+                        : 0;
+                    struct scar_stats *st = get_stats();
+                    if (st) {
+                        st->anti_starve_dispatches++;
+                        st->dispatch_total++;
+                    }
+                    return;
+                }
+            }
+        } else {
+            devbuild_queue_since_ns = 0;
         }
     }
 
     if (scx_bpf_consume(DSQ_INTERACTIVE)) {
+        struct scar_stats *st = get_stats();
         if (st)
             st->dispatch_total++;
         return;
     }
 
     if (scx_bpf_consume(DSQ_DEVBUILD)) {
+        if (scx_bpf_dsq_nr_queued(DSQ_DEVBUILD) > 0) {
+            devbuild_queue_since_ns = bpf_ktime_get_ns();
+        } else if (devbuild_queue_since_ns != 0) {
+            devbuild_queue_since_ns = 0;
+        }
+        struct scar_stats *st = get_stats();
         if (st)
             st->dispatch_total++;
         return;
     }
 
     if (scx_bpf_consume(DSQ_BACKGROUND)) {
-        bg_queue_since_ns = scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0 ? bpf_ktime_get_ns() : 0;
+        if (scx_bpf_dsq_nr_queued(DSQ_BACKGROUND) > 0) {
+            bg_queue_since_ns = bpf_ktime_get_ns();
+        } else if (bg_queue_since_ns != 0) {
+            bg_queue_since_ns = 0;
+        }
+        struct scar_stats *st = get_stats();
         if (st)
             st->dispatch_total++;
     } else if (bg_queue_since_ns != 0) {

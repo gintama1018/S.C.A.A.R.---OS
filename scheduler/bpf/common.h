@@ -11,6 +11,7 @@
 #define SCAR_PIN_STATS         "/sys/fs/bpf/scar/scar_stats"
 
 #define SCAR_MAX_CPUS          256
+#define SCAR_MAX_SCAN_CPUS     64
 
 /* Dispatch queue IDs (custom DSQs; kernel built-ins use bit 63) */
 #define DSQ_INTERACTIVE        1ULL
@@ -28,11 +29,13 @@
 #define SCAR_MODE_BUILD_MAX    1
 #define SCAR_MODE_BATTERY      2
 
-/* Default time slices & anti-starvation deadline (nanoseconds) */
-#define SCAR_SLICE_INTERACTIVE_NS  2000000ULL
-#define SCAR_SLICE_DEVBUILD_NS    10000000ULL
-#define SCAR_SLICE_BACKGROUND_NS   4000000ULL
-#define SCAR_BG_STARVATION_NS    100000000ULL
+/* Default time slices & anti-starvation deadlines (nanoseconds) */
+#define SCAR_SLICE_INTERACTIVE_NS     2000000ULL
+#define SCAR_SLICE_DEVBUILD_NS       10000000ULL
+#define SCAR_SLICE_BACKGROUND_NS      4000000ULL
+#define SCAR_BG_STARVATION_NS       100000000ULL
+#define SCAR_DEVBUILD_STARVATION_NS 200000000ULL
+#define SCAR_BG_DRAIN_STEP_NS        10000000ULL
 
 /* Burst heuristic threshold: tasks sleeping after < 500 us get interactive boost */
 #define SCAR_BURST_THRESHOLD_NS     500000ULL

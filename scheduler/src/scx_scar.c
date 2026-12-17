@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <getopt.h>
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -386,6 +387,8 @@ int main(int argc, char **argv)
 
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = handle_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; /* Interrupt poll immediately on SIGINT/SIGTERM */
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
@@ -454,31 +457,57 @@ int main(int argc, char **argv)
     fflush(stdout);
 
     int nr_cpus = libbpf_num_possible_cpus();
-    unsigned int ticks = 0;
+    unsigned int wake_s = (opts.print_stats && opts.stats_interval_s < 3U) ? opts.stats_interval_s : 3U;
+    unsigned int elapsed_s = 0;
+    bool kernel_ejected = false;
+
     while (!g_exiting) {
-        sleep(1);
-        ticks++;
+        int poll_rc = poll(NULL, 0, (int)(wake_s * 1000U));
+        if (poll_rc < 0 && errno == EINTR && g_exiting) {
+            break;
+        }
+        elapsed_s += wake_s;
+
+#ifdef UEI_EXITED
+        if (!g_exiting && UEI_EXITED(skel, uei)) {
+            fprintf(stderr, "[scx_scar] ERROR: sched_ext UEI exit detected; detaching\n");
+            kernel_ejected = true;
+            break;
+        }
+#endif
         if (!g_exiting && !is_sched_ext_enabled()) {
             fprintf(stderr, "[scx_scar] ERROR: sched_ext disabled externally (watchdog or SysRq+S); exiting\n");
-            goto cleanup;
+            kernel_ejected = true;
+            break;
         }
-        if (standalone && (ticks % 3U) == 0U) {
+        if (standalone) {
             populate_slice_tiers(tier_fd, true);
         }
-        if (opts.print_stats && (ticks % opts.stats_interval_s) == 0U) {
+        if (opts.print_stats && elapsed_s >= opts.stats_interval_s) {
             print_live_stats(stats_fd, nr_cpus);
+            elapsed_s = 0;
         }
     }
 
-    printf("[scx_scar] Detaching sched_ext scheduler cleanly...\n");
-    fflush(stdout);
-    rc = 0;
+    if (!kernel_ejected) {
+        printf("[scx_scar] Detaching sched_ext scheduler cleanly...\n");
+        fflush(stdout);
+        rc = 0;
+    }
 
 cleanup:
     if (ops_link)
         bpf_link__destroy(ops_link);
     if (exec_link)
         bpf_link__destroy(exec_link);
+#ifdef UEI_EXITED
+    if (kernel_ejected && skel && UEI_EXITED(skel, uei)) {
+#ifdef UEI_REPORT
+        unsigned long long ecode = (unsigned long long)UEI_REPORT(skel, uei);
+        fprintf(stderr, "[scx_scar] UEI exit_code=%llu\n", ecode);
+#endif
+    }
+#endif
     unlink_if_exists(SCAR_PIN_CGROUP_TIER);
     unlink_if_exists(SCAR_PIN_CFG);
     unlink_if_exists(SCAR_PIN_STATS);
