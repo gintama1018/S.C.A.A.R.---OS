@@ -157,12 +157,42 @@ pub fn is_devbuild_comm(comm: &str) -> bool {
     )
 }
 
-pub fn reconcile_task_cgroups() {
-    let Ok(procs) = fs::read_to_string("/sys/fs/cgroup/interactive.slice/cgroup.procs") else {
+fn parse_oom_score_adj(raw: &str) -> Option<i32> {
+    raw.trim().parse::<i32>().ok()
+}
+
+fn read_oom_score_adj(pid: u32) -> i32 {
+    fs::read_to_string(format!("/proc/{pid}/oom_score_adj"))
+        .ok()
+        .and_then(|s| parse_oom_score_adj(&s))
+        .unwrap_or(1000)
+}
+
+fn is_chromium_renderer(comm: &str, cmdline: &[u8]) -> bool {
+    (comm.starts_with("chrome") || comm.starts_with("chromium"))
+        && cmdline.windows(15).any(|w| w == b"--type=renderer")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RendererCandidate {
+    pid: u32,
+    oom_score_adj: i32,
+    in_bg: bool,
+}
+
+fn select_foreground_renderer(candidates: &[RendererCandidate]) -> Option<u32> {
+    candidates
+        .iter()
+        .min_by_key(|c| (c.oom_score_adj, std::cmp::Reverse(c.pid)))
+        .map(|c| c.pid)
+}
+
+fn scan_slice_pids(slice: &str, in_bg: bool, renderers: &mut Vec<RendererCandidate>) {
+    let path = Path::new(CGROUP_ROOT).join(slice).join("cgroup.procs");
+    let Ok(procs) = fs::read_to_string(path) else {
         return;
     };
 
-    let mut renderers = Vec::new();
     for line in procs.lines().take(256) {
         let Ok(pid) = line.trim().parse::<u32>() else {
             continue;
@@ -174,24 +204,40 @@ pub fn reconcile_task_cgroups() {
             continue;
         };
         let cname = comm.trim();
-        if is_devbuild_comm(cname) {
+        if !in_bg && is_devbuild_comm(cname) {
             attach_pid_to_slice("devbuild.slice", pid);
             continue;
         }
         if cname.starts_with("chrome") || cname.starts_with("chromium") {
             if let Ok(cmdline) = fs::read(format!("/proc/{pid}/cmdline")) {
-                if cmdline.windows(15).any(|w| w == b"--type=renderer") {
-                    renderers.push(pid);
+                if is_chromium_renderer(cname, &cmdline) {
+                    renderers.push(RendererCandidate {
+                        pid,
+                        oom_score_adj: read_oom_score_adj(pid),
+                        in_bg,
+                    });
                 }
             }
         }
     }
+}
 
-    if renderers.len() > 1 {
-        renderers.sort_unstable();
-        // Keep newest renderer in interactive.slice; place older background renderers in bgbrowser.slice
-        for &pid in &renderers[..renderers.len() - 1] {
-            attach_pid_to_slice("bgbrowser.slice", pid);
+pub fn reconcile_task_cgroups() {
+    let mut renderers = Vec::new();
+    scan_slice_pids("interactive.slice", false, &mut renderers);
+    scan_slice_pids("bgbrowser.slice", true, &mut renderers);
+
+    // Keep the highest-priority (lowest oom_score_adj, newest tie-break) renderer
+    // interactive across both slices so focused tabs are rescued from bgbrowser.slice
+    // and spare/background renderers do not starve the active tab.
+    let Some(fg_pid) = select_foreground_renderer(&renderers) else {
+        return;
+    };
+    for c in renderers {
+        if c.pid == fg_pid && c.in_bg {
+            attach_pid_to_slice("interactive.slice", c.pid);
+        } else if c.pid != fg_pid && !c.in_bg {
+            attach_pid_to_slice("bgbrowser.slice", c.pid);
         }
     }
 }
@@ -232,5 +278,52 @@ mod tests {
 
         let sample = "Name:\tmake\nUid:\t1000\t1000\t1000\t1000\n";
         assert_eq!(read_uid_from_status(sample), Some(1000));
+    }
+
+    #[test]
+    fn parses_oom_score_and_selects_foreground_renderer() {
+        assert_eq!(parse_oom_score_adj("300\n"), Some(300));
+        assert_eq!(parse_oom_score_adj(" -500 "), Some(-500));
+        assert_eq!(parse_oom_score_adj("not-a-num"), None);
+
+        assert!(is_chromium_renderer(
+            "chromium",
+            b"/usr/lib/chromium/chromium\0--type=renderer\0--lang=en-US\0"
+        ));
+        assert!(!is_chromium_renderer(
+            "chromium",
+            b"/usr/lib/chromium/chromium\0--type=utility\0"
+        ));
+
+        // Lower oom_score_adj wins even if currently in bgbrowser.slice with older PID
+        let candidates = [
+            RendererCandidate {
+                pid: 100,
+                oom_score_adj: 300,
+                in_bg: true,
+            },
+            RendererCandidate {
+                pid: 250,
+                oom_score_adj: 900,
+                in_bg: false,
+            },
+        ];
+        assert_eq!(select_foreground_renderer(&candidates), Some(100));
+
+        // Equal scores fall back to newest PID
+        let tied = [
+            RendererCandidate {
+                pid: 100,
+                oom_score_adj: 300,
+                in_bg: false,
+            },
+            RendererCandidate {
+                pid: 250,
+                oom_score_adj: 300,
+                in_bg: true,
+            },
+        ];
+        assert_eq!(select_foreground_renderer(&tied), Some(250));
+        assert_eq!(select_foreground_renderer(&[]), None);
     }
 }

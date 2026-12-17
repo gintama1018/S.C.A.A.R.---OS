@@ -48,7 +48,7 @@ jobs:
       - name: Run ShellCheck on scripts, initramfs, and rootfs helpers
         run: |
           shopt -s nullglob
-          SHELL_FILES=(scripts/*.sh initramfs/init)
+          SHELL_FILES=(scripts/*.sh initramfs/init packaging/bin/scar-run packaging/scripts/*.sh)
           for f in rootfs-overlay/usr/local/bin/*; do
             [ -f "$f" ] || continue
             case "$(basename "$f")" in

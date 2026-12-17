@@ -7,20 +7,32 @@ use crate::ipc::read_stats_any;
 use crate::systemd::read_bg_frozen_flag;
 
 static STOP_STREAM: AtomicBool = AtomicBool::new(false);
+static REFRESH_STREAM: AtomicBool = AtomicBool::new(false);
 
-extern "C" fn handle_stream_signal(_sig: libc::c_int) {
+extern "C" fn handle_stop_signal(_sig: libc::c_int) {
     STOP_STREAM.store(true, Ordering::Relaxed);
+}
+
+extern "C" fn handle_refresh_signal(_sig: libc::c_int) {
+    REFRESH_STREAM.store(true, Ordering::Relaxed);
 }
 
 fn install_stream_signal_handlers() {
     STOP_STREAM.store(false, Ordering::Relaxed);
+    REFRESH_STREAM.store(false, Ordering::Relaxed);
     unsafe {
-        let mut sa: libc::sigaction = std::mem::zeroed();
-        sa.sa_sigaction = handle_stream_signal as *const () as usize;
-        sa.sa_flags = 0; // Interrupt poll immediately on SIGINT/SIGTERM
-        libc::sigemptyset(&mut sa.sa_mask);
-        libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
+        let mut sa_stop: libc::sigaction = std::mem::zeroed();
+        sa_stop.sa_sigaction = handle_stop_signal as *const () as usize;
+        sa_stop.sa_flags = 0; // Interrupt poll immediately on SIGINT/SIGTERM
+        libc::sigemptyset(&mut sa_stop.sa_mask);
+        libc::sigaction(libc::SIGINT, &sa_stop, std::ptr::null_mut());
+        libc::sigaction(libc::SIGTERM, &sa_stop, std::ptr::null_mut());
+
+        let mut sa_refresh: libc::sigaction = std::mem::zeroed();
+        sa_refresh.sa_sigaction = handle_refresh_signal as *const () as usize;
+        sa_refresh.sa_flags = 0; // Interrupt poll immediately on SIGUSR1 without exiting
+        libc::sigemptyset(&mut sa_refresh.sa_mask);
+        libc::sigaction(libc::SIGUSR1, &sa_refresh, std::ptr::null_mut());
     }
 }
 
@@ -160,6 +172,7 @@ pub fn cmd_statusbar(stream: bool, interval_secs: u64) -> i32 {
     install_stream_signal_handlers();
     let mut stdout = std::io::stdout().lock();
     while !STOP_STREAM.load(Ordering::Relaxed) {
+        REFRESH_STREAM.store(false, Ordering::Relaxed);
         let line = render_bar_line();
         if let Err(e) = emit_line_flushed(&mut stdout, &line) {
             if e.kind() == std::io::ErrorKind::BrokenPipe {
@@ -171,7 +184,9 @@ pub fn cmd_statusbar(stream: bool, interval_secs: u64) -> i32 {
         if STOP_STREAM.load(Ordering::Relaxed) {
             break;
         }
-        sleep_interruptible(interval_secs.max(1));
+        if !REFRESH_STREAM.load(Ordering::Relaxed) {
+            sleep_interruptible(interval_secs.max(1));
+        }
     }
     0
 }
@@ -242,5 +257,20 @@ mod tests {
         assert_eq!(out.lines().count(), 1);
         assert!(out.contains("SCAR[scar:build-max] 256M z:12M d:1.4M"));
         assert!(out.contains("(bg=frozen)"));
+    }
+
+    #[test]
+    fn sigusr1_sets_refresh_flag_without_stopping_stream() {
+        install_stream_signal_handlers();
+        assert!(!STOP_STREAM.load(Ordering::Relaxed));
+        assert!(!REFRESH_STREAM.load(Ordering::Relaxed));
+
+        unsafe {
+            libc::raise(libc::SIGUSR1);
+        }
+
+        assert!(REFRESH_STREAM.load(Ordering::Relaxed));
+        assert!(!STOP_STREAM.load(Ordering::Relaxed));
+        REFRESH_STREAM.store(false, Ordering::Relaxed);
     }
 }

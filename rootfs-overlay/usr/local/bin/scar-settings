@@ -34,9 +34,13 @@ case "$choice" in
   "Scheduler Mode (auto / build-max / battery)")
     mode="$(printf 'auto\nbuild-max\nbattery\n' | fuzzel --dmenu --prompt='Mode> ' --lines=3 || true)"
     if [ -n "$mode" ]; then
-      scar-ctl mode "$mode" >/dev/null 2>&1 || true
-      if command -v notify-send >/dev/null 2>&1; then
-        notify-send -u low -t 2500 "S.C.A.A.R. Scheduler" "Active mode set to: $mode" >/dev/null 2>&1 || true
+      if scar-ctl mode "$mode" >/dev/null 2>&1; then
+        pkill -USR1 -f 'scar-ctl statusbar' >/dev/null 2>&1 || true
+        if command -v notify-send >/dev/null 2>&1; then
+          notify-send -u low -t 2500 "S.C.A.A.R. Scheduler" "Active mode set to: $mode" >/dev/null 2>&1 || true
+        fi
+      elif command -v notify-send >/dev/null 2>&1; then
+        notify-send -u critical -t 3000 "S.C.A.A.R. Scheduler" "Failed to set mode: $mode" >/dev/null 2>&1 || true
       fi
     fi
     ;;
@@ -45,6 +49,8 @@ case "$choice" in
     if [ -n "$tz" ] && [ -f "/usr/share/zoneinfo/$tz" ]; then
       printf '%s\n' "$tz" | sudo tee /etc/timezone >/dev/null
       sudo ln -sf "/usr/share/zoneinfo/$tz" /etc/localtime
+      pkill -x waybar >/dev/null 2>&1 || true
+      sleep 0.1
       swaymsg reload >/dev/null 2>&1 || true
       if command -v notify-send >/dev/null 2>&1; then
         notify-send -u low -t 2500 "Timezone Updated" "Clock set to $tz" >/dev/null 2>&1 || true

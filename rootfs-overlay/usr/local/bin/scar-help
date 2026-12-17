@@ -10,7 +10,7 @@ Sway Desktop Keybindings:
   Alt + D                Open Fuzzel app launcher
   Alt + B                Launch sandboxed Chromium (Wayland)
   Alt + F                Open Thunar file manager
-  Alt + K                Open Galculator
+  Alt + G                Open Galculator
   Alt + C                Open S.C.A.A.R. Settings menu
   Alt + P                Open Power & Lock menu
   Alt + N                Open Wi-Fi / NetworkManager TUI (nmtui)
@@ -19,7 +19,10 @@ Sway Desktop Keybindings:
   Alt + Shift + S        Area screenshot to clipboard (grim + slurp)
   Print                  Full screenshot to /tmp/screenshot-*.png
   Alt + Shift + /        Show this Help & Shortcuts sheet
-  Alt + Arrow Keys       Move focus across windows
+  Alt + H/J/K/L / Arrows Move focus across windows
+  Alt + Shift + F        Toggle fullscreen for focused window
+  Alt + W / S / E        Tabbed / stacking / toggle split layout
+  Alt + Shift + - / -    Move to scratchpad / show scratchpad
   Alt + 1..4             Switch workspace (Alt+Shift+1..4 moves window)
   Alt + Shift + Q        Close focused window
   Alt + Shift + R        Reload Sway configuration

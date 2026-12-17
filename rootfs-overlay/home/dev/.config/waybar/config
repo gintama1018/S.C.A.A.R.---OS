@@ -36,13 +36,13 @@
   },
   "cpu": {
     "format": "CPU {usage}%",
-    "interval": 3
-  },
-  "memory": {
-    "format": "Mem {used:0.2f}G/{total:0.2f}G"
+    "interval": 3,
+    "on-click": "foot -T 'S.C.A.A.R. Monitor' sh -c 'scar-ctl stats --watch --interval 1'"
   },
   "battery": {
     "format": "Bat {capacity}%",
+    "format-charging": "Bat +{capacity}%",
+    "format-plugged": "AC {capacity}%",
     "states": {
       "warning": 25,
       "critical": 12
