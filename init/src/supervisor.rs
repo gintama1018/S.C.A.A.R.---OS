@@ -134,7 +134,7 @@ impl Supervisor {
                 if s.name == "getty-ttyS0" && !serial_active {
                     return false;
                 }
-                s.condition_dev.map_or(true, |d| Path::new(d).exists())
+                s.condition_dev.is_none_or(|d| Path::new(d).exists())
             })
             .map(|spec| ManagedService {
                 spec,

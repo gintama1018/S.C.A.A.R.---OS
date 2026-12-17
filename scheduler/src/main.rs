@@ -380,11 +380,9 @@ fn find_scar_bg_freeze_paths() -> Vec<PathBuf> {
     let mut out = vec![PathBuf::from(
         "/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze",
     )];
-    for candidate in ["/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze"] {
-        let p = PathBuf::from(candidate);
-        if p.exists() {
-            out.push(p);
-        }
+    let scar_freeze = PathBuf::from("/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze");
+    if scar_freeze.exists() {
+        out.push(scar_freeze);
     }
     if let Ok(entries) = fs::read_dir("/sys/fs/cgroup/user.slice") {
         for entry in entries.flatten() {
@@ -865,7 +863,7 @@ fn compute_percentile_us(sorted_us: &[u64], pct: usize) -> u64 {
     if pct == 0 {
         return sorted_us[0];
     }
-    let rank = (sorted_us.len() * pct + 99) / 100;
+    let rank = (sorted_us.len() * pct).div_ceil(100);
     let idx = rank.saturating_sub(1).min(sorted_us.len() - 1);
     sorted_us[idx]
 }
