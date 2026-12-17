@@ -120,8 +120,15 @@ jobs:
           #define UEI_RECORD(name, ei) do { (name).kind = (ei)->kind; } while (0)
           #define SCX_OPS_DEFINE(name, ...) \
               __attribute__((used)) struct sched_ext_ops name SEC(".struct_ops.link") = { __VA_ARGS__ }
+          #ifndef BPF_STRUCT_OPS
+          #define BPF_STRUCT_OPS(name, args...) \
+              SEC("struct_ops/" #name) \
+              BPF_PROG(name, ##args)
+          #endif
           #ifndef BPF_STRUCT_OPS_SLEEPABLE
-          #define BPF_STRUCT_OPS_SLEEPABLE BPF_STRUCT_OPS
+          #define BPF_STRUCT_OPS_SLEEPABLE(name, args...) \
+              SEC("struct_ops.s/" #name) \
+              BPF_PROG(name, ##args)
           #endif
           #ifndef bpf_for
           #define bpf_for(var, start, end) for ((var) = (start); (var) < (end); (var)++)
