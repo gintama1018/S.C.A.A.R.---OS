@@ -78,10 +78,14 @@ strip "$OUT_SCHED/scx_scar"
 echo "[scar-sched] Running scar-ctl unit tests & building static musl CLI..."
 (
   cd "$ROOT_DIR/scheduler"
-  cargo test
-  cargo build --release --target x86_64-unknown-linux-musl
+  cargo test --locked
+  cargo build --locked --release --target x86_64-unknown-linux-musl
 )
-cp -f "$ROOT_DIR/scheduler/target/x86_64-unknown-linux-musl/release/scar-ctl" "$OUT_SCHED/scar-ctl"
+SCAR_CTL_BIN="$ROOT_DIR/target/x86_64-unknown-linux-musl/release/scar-ctl"
+if [ ! -f "$SCAR_CTL_BIN" ]; then
+  SCAR_CTL_BIN="$ROOT_DIR/scheduler/target/x86_64-unknown-linux-musl/release/scar-ctl"
+fi
+cp -f "$SCAR_CTL_BIN" "$OUT_SCHED/scar-ctl"
 chmod 0755 "$OUT_SCHED/scx_scar" "$OUT_SCHED/scar-ctl"
 
 for bin in "$OUT_SCHED/scx_scar" "$OUT_SCHED/scar-ctl"; do

@@ -2,6 +2,7 @@
 name = "scar-init"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "Custom PID 1 init, resource orchestrator, and supervisor for S.C.A.A.R. OS"
 
 [[bin]]
@@ -10,10 +11,3 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = "symbols"
-panic = "abort"

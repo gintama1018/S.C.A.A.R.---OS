@@ -2,7 +2,9 @@
 name = "scar-ctl"
 version = "0.2.0"
 edition = "2021"
+license = "MIT"
 description = "S.C.A.A.R. OS sched_ext scheduler and cgroup control CLI"
+# Note: sibling eBPF/libbpf files (scheduler/bpf/ and scheduler/src/scx_scar.c) are GPL-2.0-only.
 
 [[bin]]
 name = "scar-ctl"
@@ -10,10 +12,3 @@ path = "src/main.rs"
 
 [dependencies]
 libc = "0.2"
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = "symbols"
-panic = "abort"

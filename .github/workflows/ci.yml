@@ -1,0 +1,190 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust fmt, clippy, and tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust workspace dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+  lint-and-bpf:
+    name: ShellCheck and C/eBPF compile checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install shellcheck, clang, and libbpf headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            shellcheck clang llvm libbpf-dev libelf-dev
+
+      - name: Run ShellCheck on scripts, initramfs, and rootfs helpers
+        run: |
+          shopt -s nullglob
+          SHELL_FILES=(scripts/*.sh initramfs/init)
+          for f in rootfs-overlay/usr/local/bin/*; do
+            [ -f "$f" ] || continue
+            case "$(basename "$f")" in
+              .*) continue ;;
+            esac
+            if head -n 1 "$f" | grep -qE '^#!.*sh'; then
+              SHELL_FILES+=("$f")
+            fi
+          done
+          printf 'Linting %d shell scripts...\n' "${#SHELL_FILES[@]}"
+          shellcheck -S warning "${SHELL_FILES[@]}"
+
+      - name: Compile-check scx_scar.bpf.c and scx_scar.c
+        run: |
+          if ! command -v clang >/dev/null 2>&1 || [ ! -f /usr/include/bpf/libbpf.h ]; then
+            echo "clang or libbpf headers not installed; skipping C/BPF compile check."
+            exit 0
+          fi
+
+          INC_DIR="$RUNNER_TEMP/ci-sched-inc"
+          mkdir -p "$INC_DIR/scx"
+
+          cat > "$INC_DIR/vmlinux.h" <<'EOF'
+          #ifndef __VMLINUX_H__
+          #define __VMLINUX_H__
+          #include <stdbool.h>
+          #include <linux/types.h>
+          #include <linux/bpf.h>
+          typedef __u8 u8;
+          typedef __u16 u16;
+          typedef __u32 u32;
+          typedef __s32 s32;
+          typedef __u64 u64;
+          typedef __s64 s64;
+          typedef int pid_t;
+          struct pt_regs { unsigned long ax; };
+          struct kernfs_node { u64 id; };
+          struct cgroup { struct kernfs_node *kn; };
+          struct task_struct { char comm[16]; u32 flags; };
+          struct linux_binprm { int unused; };
+          struct scx_init_task_args { int flags; };
+          struct scx_exit_info { int kind; };
+          struct sched_ext_ops {
+              s32 (*select_cpu)(struct task_struct *p, s32 prev_cpu, u64 wake_flags);
+              void (*enqueue)(struct task_struct *p, u64 enq_flags);
+              void (*dispatch)(s32 cpu, struct task_struct *prev);
+              void (*running)(struct task_struct *p);
+              void (*stopping)(struct task_struct *p, bool runnable);
+              s32 (*init_task)(struct task_struct *p, struct scx_init_task_args *args);
+              s32 (*init)(void);
+              void (*exit)(struct scx_exit_info *ei);
+              u32 timeout_ms;
+              char name[128];
+          };
+          #endif
+          EOF
+
+          cat > "$INC_DIR/scx/common.bpf.h" <<'EOF'
+          #ifndef __SCX_COMMON_BPF_H
+          #define __SCX_COMMON_BPF_H
+          #ifndef NULL
+          #define NULL ((void *)0)
+          #endif
+          #define SCX_DSQ_LOCAL (1ULL << 63)
+          #define SCX_KICK_PREEMPT (1ULL << 1)
+          #define SCX_ENQ_WAKEUP (1ULL << 0)
+          struct user_exit_info { int kind; };
+          #define UEI_DEFINE(name) static volatile struct user_exit_info name __attribute__((used))
+          #define UEI_RECORD(name, ei) do { (name).kind = (ei)->kind; } while (0)
+          #define SCX_OPS_DEFINE(name, ...) \
+              __attribute__((used)) struct sched_ext_ops name SEC(".struct_ops.link") = { __VA_ARGS__ }
+          #ifndef BPF_STRUCT_OPS_SLEEPABLE
+          #define BPF_STRUCT_OPS_SLEEPABLE BPF_STRUCT_OPS
+          #endif
+          #ifndef bpf_for
+          #define bpf_for(var, start, end) for ((var) = (start); (var) < (end); (var)++)
+          #endif
+          static inline void bpf_cgroup_release(struct cgroup *cgrp) { (void)cgrp; }
+          static inline s32 scx_bpf_task_cpu(const struct task_struct *p) { (void)p; return 0; }
+          static inline s32 scx_bpf_nr_cpu_ids(void) { return 1; }
+          static inline void scx_bpf_kick_cpu(s32 cpu, u64 flags) { (void)cpu; (void)flags; }
+          static inline s32 scx_bpf_select_cpu_dfl(struct task_struct *p, s32 prev_cpu, u64 wake_flags, bool *is_idle) {
+              (void)p; (void)wake_flags; *is_idle = false; return prev_cpu;
+          }
+          static inline void scx_bpf_dispatch(struct task_struct *p, u64 dsq_id, u64 slice, u64 enq_flags) {
+              (void)p; (void)dsq_id; (void)slice; (void)enq_flags;
+          }
+          static inline struct cgroup *scx_bpf_task_cgroup(struct task_struct *p) { (void)p; return NULL; }
+          static inline s32 scx_bpf_dsq_nr_queued(u64 dsq_id) { (void)dsq_id; return 0; }
+          static inline bool scx_bpf_consume(u64 dsq_id) { (void)dsq_id; return false; }
+          static inline s32 scx_bpf_create_dsq(u64 dsq_id, s32 node) { (void)dsq_id; (void)node; return 0; }
+          #endif
+          EOF
+
+          cat > "$INC_DIR/scx/common.h" <<'EOF'
+          #ifndef __SCX_COMMON_H
+          #define __SCX_COMMON_H
+          #include <stdint.h>
+          typedef uint32_t u32;
+          #endif
+          EOF
+
+          cat > "$INC_DIR/scx_scar.skel.h" <<'EOF'
+          #ifndef __SCX_SCAR_SKEL_H
+          #define __SCX_SCAR_SKEL_H
+          #include <stddef.h>
+          struct bpf_map;
+          struct bpf_program;
+          struct scx_scar_bpf {
+              struct {
+                  struct bpf_map *scar_cfg;
+                  struct bpf_map *cgroup_tier_map;
+                  struct bpf_map *scar_stats;
+                  struct bpf_map *scar_ops;
+              } maps;
+              struct {
+                  struct bpf_program *scar_exec;
+              } progs;
+          };
+          static inline struct scx_scar_bpf *scx_scar_bpf__open(void) { return NULL; }
+          static inline int scx_scar_bpf__load(struct scx_scar_bpf *obj) { (void)obj; return 0; }
+          static inline void scx_scar_bpf__destroy(struct scx_scar_bpf *obj) { (void)obj; }
+          #endif
+          EOF
+
+          clang -O2 -target bpf -D__TARGET_ARCH_x86 -mcpu=v3 \
+            -Wall -Werror -Wno-unused-parameter -Wno-unused-value -Wno-pointer-sign -Wno-compare-distinct-pointer-types \
+            -idirafter /usr/include/x86_64-linux-gnu \
+            -I"$INC_DIR" \
+            -Ischeduler/bpf \
+            -c scheduler/bpf/scx_scar.bpf.c \
+            -o "$RUNNER_TEMP/scx_scar.bpf.o"
+
+          clang -O2 -Wall -Werror -Wno-unused-parameter \
+            -I"$INC_DIR" \
+            -Ischeduler/bpf \
+            -c scheduler/src/scx_scar.c \
+            -o "$RUNNER_TEMP/scx_scar.o"
+          echo "BPF and C loader compile checks passed."

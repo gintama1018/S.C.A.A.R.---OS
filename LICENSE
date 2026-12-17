@@ -1,0 +1,21 @@
+S.C.A.A.R. OS (Scheduler-Controlled Adaptive Runtime) is dual-licensed by component:
+
+1. GNU General Public License v2.0 only (LICENSE-GPL-2.0)
+   Applies to kernel configuration, patches, and sched_ext eBPF/libbpf components:
+   - kernel/ (scar.config, version.env, kernel patches)
+   - scheduler/bpf/ (scx_scar.bpf.c, common.h)
+   - scheduler/src/scx_scar.c
+
+2. MIT License (LICENSE-MIT)
+   Applies to S.C.A.A.R. OS userspace Rust crates, build/test tooling, initramfs,
+   rootfs overlay configuration/scripts, and standalone distro packaging metadata:
+   - init/ (scar-init PID 1 Rust crate)
+   - scheduler/src/main.rs (scar-ctl CLI Rust crate; scheduler/Cargo.toml)
+   - initramfs/
+   - rootfs-overlay/
+   - scripts/
+   - packaging/
+
+3. Third-Party Components
+   Upstream Linux kernel sources, Debian Bookworm userspace packages, BusyBox,
+   and third-party Rust crates remain licensed under their respective upstream terms.

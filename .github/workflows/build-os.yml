@@ -29,7 +29,7 @@ jobs:
     steps:
       - name: Check out git history for diff check
         if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/v')
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -79,7 +79,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Free extra runner disk space
         run: |
@@ -103,7 +103,7 @@ jobs:
           targets: x86_64-unknown-linux-musl
 
       - name: Setup Go & install nFPM (deb/rpm packager)
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v6
         with:
           go-version: stable
 
@@ -115,7 +115,7 @@ jobs:
 
       - name: Restore kernel source & ccache
         id: kernel-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             build/downloads
@@ -124,17 +124,8 @@ jobs:
           restore-keys: |
             scar-kernel-v1-
 
-      - name: Restore Rust cargo cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            init/target
-            scheduler/target
-          key: scar-rust-v2-${{ hashFiles('init/Cargo.toml', 'init/Cargo.lock', 'scheduler/Cargo.toml', 'scheduler/Cargo.lock') }}
-          restore-keys: |
-            scar-rust-v2-
+      - name: Cache Rust workspace dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Build custom Linux 6.12 (-gintama) kernel
         run: |
@@ -145,7 +136,7 @@ jobs:
       - name: Save kernel source & ccache immediately
         if: steps.kernel-cache.outputs.cache-hit != 'true'
         continue-on-error: true
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             build/downloads
@@ -154,8 +145,9 @@ jobs:
 
       - name: Test & build static Rust PID 1 (scar-init)
         run: |
-          (cd init && cargo test && cargo build --release --target x86_64-unknown-linux-musl)
-          file init/target/x86_64-unknown-linux-musl/release/scar-init
+          cargo test --locked -p scar-init
+          cargo build --locked --release --target x86_64-unknown-linux-musl -p scar-init
+          file target/x86_64-unknown-linux-musl/release/scar-init
 
       - name: Build scx_scar (eBPF) & scar-ctl (CLI)
         run: bash scripts/build-scheduler.sh
@@ -177,7 +169,7 @@ jobs:
       - name: Build stripped debootstrap rootfs & SquashFS
         run: |
           mkdir -p work out
-          sudo bash scripts/build-rootfs.sh
+          sudo SCAR_INIT_BIN="${{ github.workspace }}/target/x86_64-unknown-linux-musl/release/scar-init" bash scripts/build-rootfs.sh
 
       - name: Build early initramfs
         run: bash scripts/build-initramfs.sh
@@ -212,7 +204,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload bootable ISO & metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: scar-os-amd64-iso
           path: |
@@ -223,7 +215,7 @@ jobs:
           retention-days: 7
 
       - name: Upload standalone distro packages (.deb, .rpm, .tar.gz)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: scx-scar-standalone-packages
           path: |

@@ -12,6 +12,7 @@ build/
 work/
 out/
 linux-*/
+target/
 init/target/
 scheduler/target/
 
