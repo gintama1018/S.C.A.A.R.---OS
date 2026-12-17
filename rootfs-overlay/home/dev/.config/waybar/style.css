@@ -24,7 +24,7 @@ window#waybar {
 }
 
 #custom-scar {
-  padding: 0 10px;
+  padding: 0 8px;
   font-weight: bold;
   background-color: #161b22;
   color: #3fb950;
@@ -41,7 +41,7 @@ window#waybar {
 }
 
 #custom-volume, #network, #cpu, #memory, #battery, #clock, #custom-settings, #custom-power {
-  padding: 0 6px;
+  padding: 0 5px;
   color: #c9d1d9;
 }
 

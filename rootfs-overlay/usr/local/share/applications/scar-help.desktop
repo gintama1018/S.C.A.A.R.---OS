@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=S.C.A.A.R. Help & Shortcuts
+Comment=Keybindings and scar-ctl CLI cheat sheet
+Exec=foot -T "S.C.A.A.R. Help & Shortcuts" sh -c 'scar-help; echo; printf "Press Enter to close..."; read -r _'
+Terminal=false
+Type=Application
+Icon=help-browser
+Categories=Utility;System;

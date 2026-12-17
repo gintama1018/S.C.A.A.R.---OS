@@ -1,2 +1,2 @@
 #!/bin/sh
-exec scar-ctl bar "$@"
+exec scar-ctl statusbar "$@"

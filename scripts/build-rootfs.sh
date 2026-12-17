@@ -181,6 +181,7 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   imv \
   mousepad \
   swaylock \
+  swayidle \
   xarchiver \
   unzip \
   zip \
@@ -292,6 +293,17 @@ if [ -d "$ROOTFS_DIR/usr/local/bin" ]; then
   fi
 fi
 
+echo "[scar-rootfs] Hiding duplicate stock launcher entries from fuzzel..."
+mkdir -p "$ROOTFS_DIR/usr/local/share/applications"
+for dup_desktop in chromium.desktop footclient.desktop foot-server.desktop; do
+  if [ -e "$ROOTFS_DIR/usr/share/applications/$dup_desktop" ]; then
+    printf '[Desktop Entry]\nType=Application\nName=%s\nNoDisplay=true\n' "${dup_desktop%.desktop}" \
+      > "$ROOTFS_DIR/usr/local/share/applications/$dup_desktop"
+    chown 0:0 "$ROOTFS_DIR/usr/local/share/applications/$dup_desktop"
+    chmod 0644 "$ROOTFS_DIR/usr/local/share/applications/$dup_desktop"
+  fi
+done
+
 # Mountpoints used during switch_root from initramfs
 mkdir -p "$ROOTFS_DIR/live/medium" "$ROOTFS_DIR/live/lower" "$ROOTFS_DIR/live/overlay"
 mkdir -p "$ROOTFS_DIR/proc" "$ROOTFS_DIR/sys" "$ROOTFS_DIR/dev" "$ROOTFS_DIR/run" "$ROOTFS_DIR/tmp"
@@ -314,9 +326,9 @@ chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:
   for cmd in \
     /sbin/scar-init /sbin/scx_scar scar-ctl \
     sway waybar foot fuzzel chromium \
-    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar \
+    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help \
     thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
-    wdisplays imv mousepad swaylock xarchiver unzip zip \
+    wdisplays imv mousepad swaylock swayidle xarchiver unzip zip \
     gcc git node nvim rg seatd NetworkManager; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "ERROR: Missing required executable inside rootfs: $cmd" >&2

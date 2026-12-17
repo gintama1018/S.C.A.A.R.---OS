@@ -1,4 +1,5 @@
-export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+umask 027
+export PATH="/usr/local/bin:/usr/bin:/bin"
 export LANG="C.UTF-8"
 export LC_ALL="C.UTF-8"
 export XDG_RUNTIME_DIR="/run/user/$(id -u)"
@@ -9,6 +10,7 @@ export GDK_BACKEND="wayland"
 export SDL_VIDEODRIVER="wayland"
 export QT_QPA_PLATFORM="wayland"
 export MOZ_ENABLE_WAYLAND=1
+export GTK_THEME="Adwaita:dark"
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 
 # Use hardware GLES2 on real Intel/AMD GPUs; use pixman fallback on virtual/QEMU DRM
@@ -18,11 +20,12 @@ if ! grep -qE '0x8086|0x1002' /sys/class/drm/card*/device/vendor 2>/dev/null; th
 fi
 
 if [ -f "$HOME/.bashrc" ]; then
+  # shellcheck source=/dev/null
   . "$HOME/.bashrc"
 fi
 
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ] && [ -e /dev/dri/card0 ]; then
   if command -v dbus-run-session >/dev/null 2>&1 && command -v sway >/dev/null 2>&1; then
-    exec dbus-run-session -- sway >/tmp/sway.log 2>&1
+    exec dbus-run-session -- sway >"${XDG_RUNTIME_DIR}/sway.log" 2>&1
   fi
 fi

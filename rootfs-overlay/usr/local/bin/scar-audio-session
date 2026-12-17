@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-LOG="/tmp/audio.log"
+LOG="${XDG_RUNTIME_DIR:-/tmp}/audio.log"
 : > "$LOG"
 
 pkill -x wireplumber 2>/dev/null || true
@@ -18,3 +18,8 @@ fi
 if command -v pipewire-pulse >/dev/null 2>&1; then
   pipewire-pulse >>"$LOG" 2>&1 &
 fi
+
+(
+  sleep 1.5
+  pkill -RTMIN+8 waybar 2>/dev/null || true
+) >/dev/null 2>&1 &

@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+cat <<'EOF'
+========================================================================
+  S.C.A.A.R. OS Desktop Shortcuts & CLI Reference ($mod = Alt)
+========================================================================
+Sway Desktop Keybindings:
+  Alt + Enter            Open Foot terminal
+  Alt + D                Open Fuzzel app launcher
+  Alt + B                Launch sandboxed Chromium (Wayland)
+  Alt + F                Open Thunar file manager
+  Alt + K                Open Galculator
+  Alt + C                Open S.C.A.A.R. Settings menu
+  Alt + P                Open Power & Lock menu
+  Alt + N                Open Wi-Fi / NetworkManager TUI (nmtui)
+  Alt + Ctrl + L         Lock screen (swaylock)
+  Alt + Shift + D        Toggle auto <-> build-max (also Super+Shift+D)
+  Alt + Shift + S        Area screenshot to clipboard (grim + slurp)
+  Print                  Full screenshot to /tmp/screenshot-*.png
+  Alt + Shift + /        Show this Help & Shortcuts sheet
+  Alt + Arrow Keys       Move focus across windows
+  Alt + 1..4             Switch workspace (Alt+Shift+1..4 moves window)
+  Alt + Shift + Q        Close focused window
+  Alt + Shift + R        Reload Sway configuration
+  Alt + Shift + E        Exit Sway session
+
+sched_ext & System CLI (scar-ctl):
+  scar-ctl status [--json]            Show scheduler & slice state
+  scar-ctl mode <auto|build-max|battery>  Switch runtime scheduler profile
+  scar-ctl stats [--watch]            Inspect per-CPU BPF dispatch stats
+  scar-ctl statusbar [--stream]       Waybar JSON status (stream or once)
+  scar-ctl run <build|bg|interactive> Run command pinned to a cgroup slice
+  scar-build <cmd> [args...]          Run build command in devbuild.slice
+  scar-ctl bench [--quick]            Latency + build saturation benchmark
+  scar-audit [--json]                 Run system & security audit
+========================================================================
+EOF
