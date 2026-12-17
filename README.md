@@ -3,7 +3,7 @@
 [![Release](https://img.shields.io/badge/release-v1.0.0%20(pending%20tag)-1f6feb?style=flat-square)](https://github.com/gintama1018/S.C.A.A.R.---OS/releases)
 [![Kernel](https://img.shields.io/badge/kernel-6.12.122--gintama-238636?style=flat-square)](kernel/version.env)
 [![Arch](https://img.shields.io/badge/arch-x86__64-58a6ff?style=flat-square)](kernel/scar.config)
-[![License](https://img.shields.io/badge/license-GPL--2.0%20(kernel%2FeBPF)%20%2B%20TODO-d29922?style=flat-square)](scheduler/bpf/scx_scar.bpf.c)
+[![License](https://img.shields.io/badge/license-GPL--2.0%20%2B%20MIT-238636?style=flat-square)](LICENSE)
 
 A lightweight `x86_64` Linux developer operating system built around a custom `sched_ext` eBPF CPU scheduler (`scx_scar`), a statically linked Rust `PID 1` supervisor (`scar-init`), and four `cgroups v2` isolation slices on a stripped Debian `bookworm` Wayland desktop with zero `systemd` runtime.
 
@@ -26,7 +26,7 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 
 - **Kernel-space O(1) scheduling (`sched_ext`):** [scx_scar.bpf.c](scheduler/bpf/scx_scar.bpf.c) classifies runnable tasks via a pinned `cgroup_tier_map` and `tp_btf/sched_process_exec` tagging inside Linux `6.12`, preempting non-interactive CPUs (`SCX_KICK_PREEMPT`) when interactive tasks wake up.
 - **Zero-`systemd` Rust `PID 1` (`scar-init`):** [init/src/main.rs](init/src/main.rs) sets up virtual filesystems, four `cgroups v2` slices, `zstd`-backed `/dev/zram0` swap, hardened `sysctl` parameters, and a default-deny `nftables` ruleset at boot before spawning `udevd`, `scx_scar`, `dbus-daemon`, `seatd`, `NetworkManager`, `chronyd`, and console sessions.
-- **Explicit background tab containment:** `scar-init` periodically reconciles worker and secondary Chromium `--type=renderer` processes into `devbuild.slice` and `bgbrowser.slice`, and `build-max` mode freezes `bgbrowser.slice` directly via `cgroup.freeze = 1`.
+- **Explicit background tab containment:** `scar-init` performs two-way Chromium `--type=renderer` reconciliation across `interactive.slice` and `bgbrowser.slice` using `/proc/<pid>/oom_score_adj` (protecting foreground tabs and avoiding spare-renderer starvation), routes builds into `devbuild.slice`, and `build-max` freezes `bgbrowser.slice` via `cgroup.freeze = 1`.
 
 ---
 
@@ -43,10 +43,10 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 +--------------------------------------v---------------------------------------+
 | PID 1: /sbin/scar-init (static musl Rust binary)                             |
 |  - Mounts proc/sys/dev/devpts/shm/run/tmp (25% RAM)/cgroup2/bpffs            |
-|  - Configures /dev/zram0 (zstd, 50% RAM, prio 100) + 99-scar.conf sysctls    |
+|  - Configures /dev/zram0 (zstd, 75% RAM clamped 64M-4G, prio 100) + sysctl   |
 |  - Loads default-deny /etc/nftables.conf (scar_filter) before NetworkManager |
 |  - Supervises: udevd, scx_scar, dbus, seatd, NetworkManager, chronyd, agetty |
-|  - Reconciles builds -> devbuild.slice, extra renderers -> bgbrowser.slice   |
+|  - Reconciles builds -> devbuild.slice, tabs -> 2-way oom_score_adj slices  |
 +-------------------+--------------------------------------+-------------------+
                     | cgroup2 hierarchy + BPF map sync     | BPF syscalls
 +-------------------v--------------------------------------v-------------------+
@@ -54,7 +54,7 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 |  - system.slice      (cpu.weight=100)   |  - cgroup_tier_map (HASH)          |
 |  - interactive.slice (cpu.weight=400)   |  - scar_cfg        (ARRAY)         |
 |  - devbuild.slice    (cpu.weight=200)   |  - scar_stats      (PERCPU_ARRAY)  |
-|  - bgbrowser.slice   (cpu.weight=20)    |                                    |
+|  - bgbrowser.slice   (w=20, high=50%)   |                                    |
 +-----------------------------------------+------------------------------------+
                                           | struct_ops (scar_ops, 5s watchdog)
 +-----------------------------------------v------------------------------------+
@@ -74,7 +74,7 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 | **Early Boot (`initramfs`)** | Static BusyBox `sh` + `switch_root` | Polls `/dev/{sr,sd,vd,nvme}*` for `SCAR_LIVE`, loop-mounts `live/rootfs.squashfs` + 50% RAM `tmpfs` `overlayfs` | [initramfs/init](initramfs/init), [scripts/build-initramfs.sh](scripts/build-initramfs.sh) |
 | **PID 1 Supervisor** | Static-PIE Rust (`x86_64-unknown-linux-musl`) | Mounts filesystems, `sysctl`, `zram0`, `cgroups v2`, `nftables`, IPC server, zombie reaping, daemon supervision | [init/src/](init/src/main.rs), [init/Cargo.toml](init/Cargo.toml) |
 | **Kernel Scheduler** | `sched_ext` C + CO-RE eBPF + `libbpf` v1.5 | O(1) DSQ dispatch (`interactive` / `devbuild` / `bg`), preemption kicks, anti-starvation, `scar_ops` pin & loader | [scheduler/bpf/scx_scar.bpf.c](scheduler/bpf/scx_scar.bpf.c), [scheduler/src/scx_scar.c](scheduler/src/scx_scar.c) |
-| **Control & Benchmark CLI** | Static-PIE Rust (`scar-ctl`) | Live status, mode switching, streaming telemetry, latency/build benchmarks, 9-check security audit, slice launcher | [scheduler/src/main.rs](scheduler/src/main.rs), [scheduler/Cargo.toml](scheduler/Cargo.toml) |
+| **Control & Benchmark CLI** | Static-PIE Rust (`scar-ctl`) | Live status, mode switching, streaming telemetry, latency/build benchmarks, 9-check security audit, slice launcher | [scheduler/src/](scheduler/src/main.rs), [scheduler/Cargo.toml](scheduler/Cargo.toml) |
 | **Firewall & Hardening** | `nftables`, `sysctl`, PAM strip | Default-deny `input`/`forward` chains, `unprivileged_bpf_disabled=1`, `kptr_restrict=2`, `dmesg_restrict=1` | [nftables.conf](rootfs-overlay/etc/nftables.conf), [99-scar.conf](rootfs-overlay/etc/sysctl.d/99-scar.conf) |
 | **Desktop & Utilities** | Stripped Debian `bookworm` + Sway + Waybar + PipeWire | Wayland desktop (`dev`), sandboxed Wayland Chromium, `mako`, desktop apps, Wi-Fi/audio/settings helpers | [scripts/build-rootfs.sh](scripts/build-rootfs.sh), [rootfs-overlay/](rootfs-overlay/) |
 | **CI / ISO / Verification** | GitHub Actions, `grub-mkrescue`, QEMU | Kernel/BPF/rootfs/ISO builds, BIOS + UEFI QEMU smoke tests (`qemu_smoke.py`), Release publishing | [.github/workflows/build-os.yml](.github/workflows/build-os.yml), [scripts/](scripts/qemu_smoke.py) |
@@ -88,7 +88,7 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 `scx_scar` implements three custom global Dispatch Queues (`DSQ_INTERACTIVE`, `DSQ_DEVBUILD`, `DSQ_BACKGROUND` defined in [scheduler/bpf/common.h](scheduler/bpf/common.h)) alongside `SCX_DSQ_LOCAL` idle-CPU fastpath dispatch in `scar_select_cpu`. Tasks are classified in `scar_enqueue` by:
 
 1. `cgroup_tier_map` lookup using `scx_bpf_task_cgroup(p)->kn->id` (`system.slice` and `interactive.slice` -> Interactive, `devbuild.slice` -> DevBuild, `bgbrowser.slice` -> Background).
-2. `exec`-time / `init_task` process-name classification (`cc1`, `cc1plus`, `rustc`, `cargo`, `node`, `vite`, `webpack`, `ld`, `lld`, `ld.lld` -> DevBuild; `sway`, `labwc`, `foot`, `scar-ctl` -> Interactive).
+2. `exec`-time / `init_task` process-name classification (`cc1`, `cc1plus`, `rustc`, `cargo`, `cmake`, `meson`, `ninja`, `node`, `bun`, `pnpm`, `vite`, `webpack`, `esbuild`, `ld`, `lld`, `ld.lld`, `mold` -> DevBuild; `sway`, `labwc`, `foot`, `scar-ctl`, etc. -> Interactive).
 3. Short-burst promotion: tasks yielding voluntarily after running `< 500 us` (`SCAR_BURST_THRESHOLD_NS`) receive `burst_boost = 1` on their next wakeup.
 4. Safety invariants: `bg_starvation_ns` (`100 ms` default) guarantees queued background tasks drain before `DSQ_INTERACTIVE`/`DSQ_DEVBUILD`, and `.timeout_ms = 5000U` triggers kernel fallback to EEVDF on stalls. `scar-init` detects `scx_scar` exits via `SIGCHLD`, respawns `scx_scar`, and re-syncs `cgroup_tier_map`.
 
@@ -100,16 +100,17 @@ S.C.A.A.R. OS addresses both problems at the kernel and `PID 1` boundaries inste
 
 ### `scar-ctl` & Wrapper CLI Reference
 
-Defined in [scheduler/src/main.rs](scheduler/src/main.rs) and wrapper scripts under [rootfs-overlay/usr/local/bin/](rootfs-overlay/usr/local/bin/). When executed by the unprivileged `dev` user (`EACCES` on `/sys/fs/bpf/scar/`), `scar-ctl` falls back cleanly to allowlisted commands over `/run/scar-init.sock`:
+Implemented across [scheduler/src/](scheduler/src/main.rs) and helper scripts under [rootfs-overlay/usr/local/bin/](rootfs-overlay/usr/local/bin/) (plus `scar-run` in [packaging/bin/scar-run](packaging/bin/scar-run) for standalone `systemd` distros). When executed by the unprivileged `dev` user (`EACCES` on `/sys/fs/bpf/scar/`), `scar-ctl` falls back cleanly to allowlisted commands over `/run/scar-init.sock`:
 
 | Command | Behavior | Implementation |
 | :--- | :--- | :--- |
-| `scar-ctl status [--json]` | Prints `sched_ext.state`, `ops`, active mode, tier slices, `bgbrowser.freeze`, and socket status | [scheduler/src/main.rs](scheduler/src/main.rs) |
-| `scar-ctl mode <auto\|build-max\|battery>` | Updates `scar_cfg` BPF map live and instructs `scar-init` to freeze/unfreeze `bgbrowser.slice` | [scheduler/src/main.rs](scheduler/src/main.rs) |
-| `scar-ctl stats [--watch] [--interval <s>] [--count <n>]` | Aggregates per-CPU counters from `scar_stats`; `--watch` streams live `+disp/s` and `+kicks/s` | [scheduler/src/main.rs](scheduler/src/main.rs) |
-| `scar-ctl bench [--quick]` | Measures baseline RAM/`zram0`, idle vs `devbuild.slice`-saturated `2 ms` wakeup latency, and `gcc`/`make` build duration | [scheduler/src/main.rs](scheduler/src/main.rs) |
-| `scar-ctl audit [--json]` (or `scar-audit`) | Runs 9 runtime checks (`scar-init` PID 1, `scx_scar`, BPF/`kptr`/`dmesg` sysctls, `nftables`, socket perms, `dev`+`userns`, host disks isolated, `zram0`) | [scheduler/src/main.rs](scheduler/src/main.rs), [scar-audit](rootfs-overlay/usr/local/bin/scar-audit) |
-| `scar-ctl run <build\|bg\|interactive> <cmd...>` | Attaches PID to requested slice via `SO_PEERCRED`-verified IPC before `exec` (`scar-build` wraps `run build`) | [scheduler/src/main.rs](scheduler/src/main.rs), [scar-build](rootfs-overlay/usr/local/bin/scar-build) |
+| `scar-ctl status [--json]` | Prints `sched_ext.state`, `ops`, active mode, tier slices, `bgbrowser.freeze`, and socket status | [systemd.rs](scheduler/src/systemd.rs) |
+| `scar-ctl mode <auto\|build-max\|battery>` | Updates `scar_cfg` BPF map (preserving custom slice timings) and instructs `scar-init`/cgroups to freeze or unfreeze `bgbrowser.slice` | [systemd.rs](scheduler/src/systemd.rs), [bpf.rs](scheduler/src/bpf.rs) |
+| `scar-ctl stats [--watch] [--interval <s>]` | Aggregates per-CPU counters from `scar_stats`; `--watch` streams live `+disp/s` and `+kicks/s` | [systemd.rs](scheduler/src/systemd.rs) |
+| `scar-ctl statusbar [--stream] [--interval <s>]` | Emits compact Waybar JSON lines with rich tooltip telemetry; wakes immediately on `SIGUSR1` | [statusbar.rs](scheduler/src/statusbar.rs) |
+| `scar-ctl bench [--quick]` | Measures baseline RAM/`zram0`, idle vs `devbuild.slice`-saturated `2 ms` wakeup latency (`PR_SET_TIMERSLACK=1`), and `gcc`/`make` build duration | [bench.rs](scheduler/src/bench.rs) |
+| `scar-ctl audit [--json]` (or `scar-audit`) | Runs 9 runtime checks (`scar-init` PID 1, `scx_scar`, BPF/`kptr`/`dmesg` sysctls, `nftables`, socket perms, `dev`+`userns`, host disks isolated, `zram0`) | [audit.rs](scheduler/src/audit.rs), [scar-audit](rootfs-overlay/usr/local/bin/scar-audit) |
+| `scar-ctl run <build\|bg\|interactive> <cmd...>` | Attaches PID to requested slice via `SO_PEERCRED`-verified IPC (or `systemd-run --user`) before `exec` (`scar-build` wraps `run build`; `scar-run` wraps standalone `systemd --user`) | [systemd.rs](scheduler/src/systemd.rs), [scar-build](rootfs-overlay/usr/local/bin/scar-build), [scar-run](packaging/bin/scar-run) |
 
 ### Standalone Install on Existing Linux `6.12+` Distros (`scx_scar` + `scar-ctl`)
 
@@ -136,28 +137,32 @@ Extracted directly from [rootfs-overlay/home/dev/.config/sway/config](rootfs-ove
 
 | Keybinding | Action / Command |
 | :--- | :--- |
-| `Alt + Return` | Launch `foot` terminal |
+| `Alt + Return` | Launch `foot` terminal (`10,000`-line scrollback) |
 | `Alt + D` | Open `fuzzel` application launcher |
 | `Alt + B` | Launch Wayland sandboxed Chromium ([scar-chromium](rootfs-overlay/usr/local/bin/scar-chromium)) |
-| `Alt + F` | Launch `thunar` GUI file manager |
-| `Alt + K` | Launch `galculator` GUI calculator |
+| `Alt + F` | Launch `thunar` GUI file manager (with right-click **Open Terminal Here**) |
+| `Alt + G` | Launch `galculator` GUI calculator |
 | `Alt + C` | Open S.C.A.A.R. Settings menu ([scar-settings](rootfs-overlay/usr/local/bin/scar-settings)) |
 | `Alt + P` | Open Power & Lock menu ([scar-power](rootfs-overlay/usr/local/bin/scar-power)) |
-| `Alt + L` | Lock screen with `swaylock -f -c 0f1419` |
+| `Alt + Ctrl + L` | Lock screen with `swaylock -f -c 0f1419` |
 | `Alt + N` | Open NetworkManager TUI (`nmtui`) for Wi-Fi / wired setup |
-| `Alt + Shift + D` or `Super + Shift + D` | Toggle `auto <-> build-max` ([scar-toggle-mode](rootfs-overlay/usr/local/bin/scar-toggle-mode)) |
+| `Alt + Shift + D` or `Super + Shift + D` | Toggle `auto <-> build-max` ([scar-toggle-mode](rootfs-overlay/usr/local/bin/scar-toggle-mode)) with instant `SIGUSR1` Waybar refresh |
 | `Alt + Shift + S` / `Print` | Capture region to clipboard (`grim`/`slurp`/`wl-copy`) or fullscreen PNG to `/tmp/` |
+| `Alt + Shift + /` | Open interactive shortcuts & CLI cheat-sheet ([scar-help](rootfs-overlay/usr/local/bin/scar-help)) |
+| `Alt + H/J/K/L` or Arrow Keys | Focus movement across windows |
+| `Alt + Shift + F` / `Alt + W` / `Alt + S` / `Alt + E` | Fullscreen toggle / tabbed / stacking / toggle split layout |
+| `Alt + Shift + -` / `Alt + -` | Move focused window to scratchpad / show scratchpad |
+| `Alt + 1..4`, `Alt + Shift + 1..4` | Switch workspace / move window to workspace |
 | `Alt + Shift + Q` / `Alt + Shift + R` / `Alt + Shift + E` | Kill focused window / reload Sway config / exit Sway session |
-| `Alt + Left/Down/Up/Right`, `Alt + 1..4`, `Alt + Shift + 1..4` | Focus movement and workspace switching/moving |
 | `XF86MonBrightnessUp/Down`, `XF86AudioRaise/Lower/Mute` | Adjust display backlight (`brightnessctl`) and PipeWire sink volume (`wpctl`) |
 
 ### Bundled Desktop Environment, Networking & Applications
 
 Verified in [scripts/build-rootfs.sh](scripts/build-rootfs.sh) and [rootfs-overlay/](rootfs-overlay/):
 
-- **Compositor, Bar & Notifications:** `sway`, `waybar` ([waybar/config](rootfs-overlay/home/dev/.config/waybar/config): workspace switcher, live `SCAR[ops:mode]` telemetry badge, `scar-volumebar`, clickable `network`, `cpu`, `battery`, `clock` `{:%d %b %H:%M}` with calendar tooltip + click `gsimplecal`, `[Cfg]`, `[Pwr]`), `mako-notifier`, `swaylock`, `fuzzel`, `foot`.
-- **Daily Desktop Apps:** `thunar` (file manager), `galculator` + `bc` (calculator), `gsimplecal` + `ncal` (`cal`), `mousepad` (text editor), `imv` (symlinked from `imv-wayland`), `xarchiver` + `unzip` + `zip`, `wdisplays` (Wayland monitor layout), `pavucontrol` (audio mixer).
-- **Developer Toolchain & Browser:** Sandboxed `chromium` (`--ozone-platform=wayland`, `--disk-cache-dir=/tmp/chrome-cache`, hardware rasterization flags on Intel `0x8086` / AMD `0x1002`), `build-essential` (`gcc`/`g++`/`make`), `cmake`, `git`, `python3`, `nodejs`, `npm`, `neovim`, `tmux`, `ripgrep`, `curl`, `openssh-client`.
+- **Compositor, Bar & Notifications:** `sway`, `waybar` ([waybar/config](rootfs-overlay/home/dev/.config/waybar/config): workspace switcher, streaming `SCAR[scar:mode] <ram> z:<zram> d:<disp>` telemetry badge via `scar-ctl statusbar --stream --interval 2` with `SIGUSR1` refresh, signal-driven `scar-volumebar`, clickable `network` -> `nmtui`, clickable `cpu` -> `scar-ctl stats --watch --interval 1`, `battery`, `clock` `{:%d %b %H:%M}` with calendar tooltip + click `gsimplecal`, `[Cfg]`, `[Pwr]`), `mako-notifier`, `swaylock`, `fuzzel`, `foot`.
+- **Daily Desktop Apps:** `thunar` (file manager with **Open Terminal Here** via [uca.xml](rootfs-overlay/home/dev/.config/Thunar/uca.xml)), `galculator` + `bc` (calculator), `gsimplecal` + `ncal` (`cal`), `mousepad` (text editor), `imv` (symlinked from `imv-wayland`), `xarchiver` + `unzip` + `zip`, `wdisplays` (Wayland monitor layout), `pavucontrol` (audio mixer).
+- **Developer Toolchain & Browser:** Sandboxed `chromium` (`--ozone-platform=wayland`, `--disk-cache-dir=/tmp/chrome-cache`, hardware rasterization flags on Intel `0x8086` / AMD `0x1002`), `build-essential` (`gcc`/`g++`/`make`), `cmake`, `git`, `python3`, `nodejs`, `npm`, `neovim`, `nano`, `tmux`, `ripgrep`, `curl`, `openssh-client`.
 - **Graphics, Audio & Wireless Firmware:** Mesa/Vulkan (`libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`), PipeWire (`pipewire`, `pipewire-alsa`, `pipewire-pulse`, `wireplumber`, `alsa-utils`), `NetworkManager` + `wpasupplicant` + `iw` + `rfkill`, `chrony` (default timezone `Asia/Kolkata`, configurable live in `scar-settings`), `firmware-iwlwifi`, `firmware-realtek`, `firmware-atheros`, and `firmware-amd-graphics`.
 - **Installer Status:** None. S.C.A.A.R. OS runs strictly as a live RAM session (`rootfs.squashfs` + `tmpfs` `overlayfs`) and leaves internal host drives unmounted and untouched.
 
@@ -165,10 +170,10 @@ Verified in [scripts/build-rootfs.sh](scripts/build-rootfs.sh) and [rootfs-overl
 
 ## Benchmarks & Empirical Proof (`scar-ctl bench`)
 
-The self-contained benchmark subcommand `scar-ctl bench [--quick]` in [scheduler/src/main.rs](scheduler/src/main.rs) executes three measurements without external dependencies:
+The self-contained benchmark subcommand `scar-ctl bench [--quick]` in [scheduler/src/bench.rs](scheduler/src/bench.rs) executes three measurements without external dependencies:
 
 1. **System & memory baseline:** Reads `/proc/sys/kernel/osrelease`, `/sys/kernel/sched_ext/state`, online CPUs, and `/proc/meminfo` (`MemAvailable` / `MemTotal`).
-2. **Interactive `2 ms` wakeup latency (`CLOCK_MONOTONIC`):** Attaches the benchmark process to `interactive.slice` (`ATTACH_INTERACTIVE`) and measures `Instant::elapsed().saturating_sub(2 ms)` across 200 iterations (60 with `--quick`) both idle and under full `nr_cpus` CPU-burn threads attached to `devbuild.slice` via `scar-ctl run build ... --_burn-worker`.
+2. **Interactive `2 ms` wakeup latency (`CLOCK_MONOTONIC`):** Attaches the benchmark process to `interactive.slice` (`ATTACH_INTERACTIVE`), lowers process timer slack (`PR_SET_TIMERSLACK = 1`), and measures `Instant::elapsed().saturating_sub(2 ms)` across 200 iterations (60 with `--quick`) both idle and under full `nr_cpus` CPU-burn threads attached to `devbuild.slice` via `scar-ctl run build ... --_burn-worker`.
 3. **Parallel C compilation:** Compiles 24 generated C units (`6` with `--quick`) with `make -j$(nproc)` inside `devbuild.slice` under `/tmp/build-cache` and reports `sched_ext` dispatch, `SCX_KICK_PREEMPT`, and anti-starvation deltas.
 
 No bare-metal hardware benchmark logs are committed to this repository yet. Reproduce and populate the table below on identical bare-metal hardware per [S.C.A.A.R.-os-docs/BENCHMARKS.md](S.C.A.A.R.-OS-Blueprint/S.C.A.A.R.-os-docs/BENCHMARKS.md):
@@ -269,8 +274,9 @@ chmod +x scripts/*.sh scripts/*.py initramfs/init
 # 1. Fetch verified Linux 6.12.122 tarball, merge kernel/scar.config, build bzImage + modules
 bash scripts/build-kernel.sh
 
-# 2. Test and compile static musl PID 1 (scar-init)
-(cd init && cargo test && cargo build --release --target x86_64-unknown-linux-musl)
+# 2. Test Rust workspace and compile static musl PID 1 (scar-init)
+cargo test --workspace --locked
+cargo build --locked --release --target x86_64-unknown-linux-musl -p scar-init
 
 # 3. Build kernel-matched bpftool + vmlinux.h, compile scx_scar.bpf.o, scx_scar, and scar-ctl
 bash scripts/build-scheduler.sh
@@ -340,7 +346,8 @@ Hardware compatibility reports (`iwlwifi`/`rtw89`/`ath11k`, Intel/AMD/laptop tou
 
 ### Licensing
 
-- **Kernel & `sched_ext` eBPF components (`GPL-2.0`):** [scheduler/bpf/scx_scar.bpf.c](scheduler/bpf/scx_scar.bpf.c) (`// SPDX-License-Identifier: GPL-2.0`, `SEC("license") = "GPL"`), [scheduler/src/scx_scar.c](scheduler/src/scx_scar.c) (`// SPDX-License-Identifier: GPL-2.0`), and the built mainline Linux `6.12.122` kernel are licensed under GPL-2.0.
-- **Debian `bookworm` userspace packages:** Distributed under each upstream package's respective license.
-- **Rust userspace (`init/`, `scheduler/src/main.rs`), build scripts, and overlay configs:**
-  > `[TODO: Add top-level LICENSE file(s) (e.g., GPL-2.0 for kernel/eBPF + MIT or Apache-2.0 for scar-init, scar-ctl, and scripts) and declare the `license` field in init/Cargo.toml and scheduler/Cargo.toml.]`
+S.C.A.A.R. OS is dual-licensed by component (see [LICENSE](LICENSE)):
+
+- **Kernel & `sched_ext` eBPF components ([LICENSE-GPL-2.0](LICENSE-GPL-2.0)):** [kernel/](kernel/), [scheduler/bpf/scx_scar.bpf.c](scheduler/bpf/scx_scar.bpf.c) (`SEC("license") = "GPL"`), and [scheduler/src/scx_scar.c](scheduler/src/scx_scar.c) are licensed under `GPL-2.0-only`.
+- **Userspace Rust crates, scripts, & packaging ([LICENSE-MIT](LICENSE-MIT)):** [init/](init/Cargo.toml), `scar-ctl` ([scheduler/](scheduler/Cargo.toml)), [initramfs/](initramfs/), [rootfs-overlay/](rootfs-overlay/), [scripts/](scripts/), and [packaging/](packaging/) are licensed under `MIT`.
+- **Debian `bookworm` & third-party upstream sources:** Linux `6.12.122`, BusyBox, Debian packages, and third-party crates remain licensed under their respective upstream terms.

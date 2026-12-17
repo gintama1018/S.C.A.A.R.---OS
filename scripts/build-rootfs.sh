@@ -197,6 +197,7 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   npm \
   ripgrep \
   neovim \
+  nano \
   tmux
 
 echo "[scar-rootfs] Creating unprivileged dev user and hardware groups..."
@@ -329,7 +330,7 @@ chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:
     scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help \
     thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
     wdisplays imv mousepad swaylock swayidle xarchiver unzip zip \
-    gcc git node nvim rg seatd NetworkManager; do
+    gcc git node nvim nano rg seatd NetworkManager; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "ERROR: Missing required executable inside rootfs: $cmd" >&2
       exit 1

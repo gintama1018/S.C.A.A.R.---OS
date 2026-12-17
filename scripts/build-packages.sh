@@ -26,6 +26,7 @@ for bin in "$SCX_SCAR_BIN" "$SCAR_CTL_BIN" "$SCAR_BUILD_BIN" "$SCAR_RUN_BIN"; do
     exit 1
   fi
 done
+"$SCAR_RUN_BIN" --help >/dev/null
 
 rm -rf "$PKG_DIR"
 mkdir -p "$PKG_DIR"
@@ -114,7 +115,19 @@ if command -v nfpm >/dev/null 2>&1; then
   fi
   if command -v dpkg-deb >/dev/null 2>&1; then
     dpkg-deb -I "$DEB_FILE"
-    dpkg-deb -c "$DEB_FILE"
+    DEB_CONTENTS="$(dpkg-deb -c "$DEB_FILE")"
+    printf '%s\n' "$DEB_CONTENTS"
+    for expected in \
+      usr/bin/scx_scar \
+      usr/bin/scar-ctl \
+      usr/bin/scar-run \
+      usr/lib/systemd/user/scar-bgbrowser.slice \
+      usr/share/doc/scx-scar/scx_loader.toml.example; do
+      if ! printf '%s\n' "$DEB_CONTENTS" | grep -q "$expected"; then
+        echo "ERROR: Missing expected path '$expected' inside $DEB_FILE" >&2
+        exit 1
+      fi
+    done
   fi
 else
   echo "ERROR: nfpm is required to build standalone .deb and .rpm packages." >&2

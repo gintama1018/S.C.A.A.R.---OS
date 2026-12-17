@@ -13,7 +13,7 @@ optdepends=(
   'scx-tools: scx_loader / scxctl runtime management integration'
 )
 backup=('etc/default/scx_scar')
-provides=('scx-scar' 'scx_scar' 'scar-ctl')
+provides=('scx-scar' 'scx_scar' 'scar-ctl' 'scar-run')
 conflicts=('scx-scar' 'scx-scar-bin')
 source=(
   "${pkgname}::git+${url}.git"

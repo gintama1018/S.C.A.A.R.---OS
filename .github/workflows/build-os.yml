@@ -164,6 +164,7 @@ jobs:
           "$PKG_TMP"/scx-scar-*/bin/scx_scar --version
           "$PKG_TMP"/scx-scar-*/bin/scar-ctl --version
           "$PKG_TMP"/scx-scar-*/bin/scar-ctl --help >/dev/null
+          "$PKG_TMP"/scx-scar-*/bin/scar-run --help >/dev/null
           rm -rf "$PKG_TMP"
 
       - name: Build stripped debootstrap rootfs & SquashFS
