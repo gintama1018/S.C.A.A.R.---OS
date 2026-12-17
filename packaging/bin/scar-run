@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+
+print_help() {
+  cat <<'EOF'
+Usage: scar-run <tier> <command> [args...]
+
+Launch an application or build tool inside a dedicated S.C.A.A.R. OS systemd
+--user cgroup v2 slice (managed by scx_scar when loaded).
+
+Tiers:
+  browser | bg      Run under scar-bgbrowser.slice (throttled / freezable in build-max)
+  build | devbuild  Run under scar-devbuild.slice (batch compiler/bundler throughput)
+  interactive       Run under scar-interactive.slice (low-latency UI priority)
+
+Options:
+  -h, --help        Show this help and exit
+
+Examples:
+  scar-run browser firefox
+  scar-run build cargo build --release
+  scar-run interactive foot
+EOF
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  print_help
+  exit 0
+fi
+
+if [ "$#" -lt 2 ]; then
+  print_help >&2
+  exit 2
+fi
+
+TIER="$1"
+shift
+
+case "$TIER" in
+  browser|bg|bgbrowser)
+    SLICE="scar-bgbrowser.slice"
+    ;;
+  build|devbuild)
+    SLICE="scar-devbuild.slice"
+    ;;
+  interactive)
+    SLICE="scar-interactive.slice"
+    ;;
+  *)
+    echo "[scar-run] ERROR: unknown tier '$TIER' (expected: browser | build | interactive)" >&2
+    exit 2
+    ;;
+esac
+
+if ! command -v systemd-run >/dev/null 2>&1; then
+  echo "[scar-run] ERROR: systemd-run not found. On S.C.A.A.R. OS use 'scar-ctl run'; on standalone systemd install systemd." >&2
+  exit 1
+fi
+
+if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user show-environment >/dev/null 2>&1; then
+  echo "[scar-run] ERROR: no active systemd --user session detected (XDG_RUNTIME_DIR/systemd/private unavailable)." >&2
+  echo "[scar-run] Hint: log in via a systemd user session or run 'sudo scar-ctl run <tier> ...' directly." >&2
+  exit 1
+fi
+
+exec systemd-run --user --scope --quiet "--slice=${SLICE}" -- "$@"

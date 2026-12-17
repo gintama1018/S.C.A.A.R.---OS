@@ -1,12 +1,16 @@
-# Example scx_loader configuration snippet (/etc/scx_loader.toml) for scx_scar
+# Example scx_loader configuration (/etc/scx_loader/config.toml) for scx_scar.
+# Install with root-only ownership (root:root, mode 0644):
+#   sudo install -o root -g root -m 0644 scx_loader.toml.example /etc/scx_loader/config.toml
 # Requires scx_scar installed at /usr/bin/scx_scar.
 
+allow_custom_scheds = true
 default_sched = "scx_scar"
 default_mode = "Auto"
 
 [scheds.scx_scar]
+path = "/usr/bin/scx_scar"
 auto_mode = ["--mode", "auto"]
-gaming_mode = ["--mode", "auto"]
-lowlatency_mode = ["--mode", "auto"]
-powersave_mode = ["--mode", "battery"]
-server_mode = ["--mode", "build-max"]
+gaming_mode = ["--mode", "auto", "--slice-interactive-us", "1500"]
+lowlatency_mode = ["--lowlatency"]
+powersave_mode = ["--powersave"]
+server_mode = ["--build-max"]

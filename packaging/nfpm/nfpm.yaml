@@ -11,7 +11,7 @@ description: |
   Prioritizes interactive desktop compositors/editors over parallel builds with cgroup v2 tiering.
   Requires Linux 6.12+ kernel with CONFIG_SCHED_CLASS_EXT=y.
 homepage: "https://github.com/gintama1018/S.C.A.A.R.---OS"
-license: "GPL-2.0"
+license: "GPL-2.0-only AND MIT"
 
 contents:
   - src: "out/scheduler/scx_scar"
@@ -29,6 +29,11 @@ contents:
     file_info:
       mode: 0755
 
+  - src: "packaging/bin/scar-run"
+    dst: "/usr/bin/scar-run"
+    file_info:
+      mode: 0755
+
   - src: "packaging/systemd/scx_scar.service"
     dst: "/usr/lib/systemd/system/scx_scar.service"
     file_info:
@@ -40,6 +45,21 @@ contents:
     file_info:
       mode: 0644
 
+  - src: "packaging/systemd/scar-bgbrowser.slice"
+    dst: "/usr/lib/systemd/user/scar-bgbrowser.slice"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/scar-devbuild.slice"
+    dst: "/usr/lib/systemd/user/scar-devbuild.slice"
+    file_info:
+      mode: 0644
+
+  - src: "packaging/systemd/scar-interactive.slice"
+    dst: "/usr/lib/systemd/user/scar-interactive.slice"
+    file_info:
+      mode: 0644
+
   - src: "packaging/systemd/scx_loader.toml.example"
     dst: "/usr/share/doc/scx-scar/scx_loader.toml.example"
     file_info:
@@ -47,6 +67,21 @@ contents:
 
   - src: "README.md"
     dst: "/usr/share/doc/scx-scar/README.md"
+    file_info:
+      mode: 0644
+
+  - src: "LICENSE"
+    dst: "/usr/share/licenses/scx-scar/LICENSE"
+    file_info:
+      mode: 0644
+
+  - src: "LICENSE-GPL-2.0"
+    dst: "/usr/share/licenses/scx-scar/LICENSE-GPL-2.0"
+    file_info:
+      mode: 0644
+
+  - src: "LICENSE-MIT"
+    dst: "/usr/share/licenses/scx-scar/LICENSE-MIT"
     file_info:
       mode: 0644
 

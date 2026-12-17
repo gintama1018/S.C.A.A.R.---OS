@@ -10,10 +10,17 @@ export SCAR_PKG_VERSION="${RAW_VERSION#v}"
 export ROOT_DIR
 
 SCX_SCAR_BIN="$OUT_SCHED/scx_scar"
-SCAR_CTL_BIN="$OUT_SCHED/scar-ctl"
+if [ -x "$ROOT_DIR/target/x86_64-unknown-linux-musl/release/scar-ctl" ]; then
+  SCAR_CTL_BIN="$ROOT_DIR/target/x86_64-unknown-linux-musl/release/scar-ctl"
+elif [ -x "$OUT_SCHED/scar-ctl" ]; then
+  SCAR_CTL_BIN="$OUT_SCHED/scar-ctl"
+else
+  SCAR_CTL_BIN="$ROOT_DIR/target/release/scar-ctl"
+fi
 SCAR_BUILD_BIN="$ROOT_DIR/rootfs-overlay/usr/local/bin/scar-build"
+SCAR_RUN_BIN="$ROOT_DIR/packaging/bin/scar-run"
 
-for bin in "$SCX_SCAR_BIN" "$SCAR_CTL_BIN" "$SCAR_BUILD_BIN"; do
+for bin in "$SCX_SCAR_BIN" "$SCAR_CTL_BIN" "$SCAR_BUILD_BIN" "$SCAR_RUN_BIN"; do
   if [ ! -x "$bin" ]; then
     echo "ERROR: Missing required executable at $bin (run scripts/build-scheduler.sh first)" >&2
     exit 1
@@ -26,15 +33,22 @@ mkdir -p "$PKG_DIR"
 TAR_NAME="scx-scar-${SCAR_PKG_VERSION}-linux-x86_64"
 STAGE_DIR="$ROOT_DIR/work/pkg-tar/${TAR_NAME}"
 rm -rf "$ROOT_DIR/work/pkg-tar"
-mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/systemd"
+mkdir -p "$STAGE_DIR/bin" "$STAGE_DIR/systemd/user" "$STAGE_DIR/licenses"
 
 install -m 0755 "$SCX_SCAR_BIN" "$STAGE_DIR/bin/scx_scar"
 install -m 0755 "$SCAR_CTL_BIN" "$STAGE_DIR/bin/scar-ctl"
 install -m 0755 "$SCAR_BUILD_BIN" "$STAGE_DIR/bin/scar-build"
+install -m 0755 "$SCAR_RUN_BIN" "$STAGE_DIR/bin/scar-run"
 install -m 0644 "$ROOT_DIR/packaging/systemd/scx_scar.service" "$STAGE_DIR/systemd/scx_scar.service"
 install -m 0644 "$ROOT_DIR/packaging/systemd/scx_scar.default" "$STAGE_DIR/systemd/scx_scar.default"
+install -m 0644 "$ROOT_DIR/packaging/systemd/scar-bgbrowser.slice" "$STAGE_DIR/systemd/user/scar-bgbrowser.slice"
+install -m 0644 "$ROOT_DIR/packaging/systemd/scar-devbuild.slice" "$STAGE_DIR/systemd/user/scar-devbuild.slice"
+install -m 0644 "$ROOT_DIR/packaging/systemd/scar-interactive.slice" "$STAGE_DIR/systemd/user/scar-interactive.slice"
 install -m 0644 "$ROOT_DIR/packaging/systemd/scx_loader.toml.example" "$STAGE_DIR/systemd/scx_loader.toml.example"
 install -m 0644 "$ROOT_DIR/README.md" "$STAGE_DIR/README.md"
+install -m 0644 "$ROOT_DIR/LICENSE" "$STAGE_DIR/licenses/LICENSE"
+install -m 0644 "$ROOT_DIR/LICENSE-GPL-2.0" "$STAGE_DIR/licenses/LICENSE-GPL-2.0"
+install -m 0644 "$ROOT_DIR/LICENSE-MIT" "$STAGE_DIR/licenses/LICENSE-MIT"
 
 cat > "$STAGE_DIR/install.sh" <<'EOF'
 #!/bin/sh
@@ -49,8 +63,16 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 install -Dm755 "$DIR/bin/scx_scar" /usr/bin/scx_scar
 install -Dm755 "$DIR/bin/scar-ctl" /usr/bin/scar-ctl
 install -Dm755 "$DIR/bin/scar-build" /usr/bin/scar-build
+install -Dm755 "$DIR/bin/scar-run" /usr/bin/scar-run
+install -Dm644 "$DIR/systemd/user/scar-bgbrowser.slice" /usr/lib/systemd/user/scar-bgbrowser.slice
+install -Dm644 "$DIR/systemd/user/scar-devbuild.slice" /usr/lib/systemd/user/scar-devbuild.slice
+install -Dm644 "$DIR/systemd/user/scar-interactive.slice" /usr/lib/systemd/user/scar-interactive.slice
+install -Dm644 "$DIR/systemd/scx_loader.toml.example" /usr/share/doc/scx-scar/scx_loader.toml.example
+install -Dm644 "$DIR/licenses/LICENSE" /usr/share/licenses/scx-scar/LICENSE
+install -Dm644 "$DIR/licenses/LICENSE-GPL-2.0" /usr/share/licenses/scx-scar/LICENSE-GPL-2.0
+install -Dm644 "$DIR/licenses/LICENSE-MIT" /usr/share/licenses/scx-scar/LICENSE-MIT
 
-if [ -d /run/systemd/system ]; then
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
   install -Dm644 "$DIR/systemd/scx_scar.service" /usr/lib/systemd/system/scx_scar.service
   if [ ! -e /etc/default/scx_scar ]; then
     install -Dm644 "$DIR/systemd/scx_scar.default" /etc/default/scx_scar
@@ -58,9 +80,10 @@ if [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
 fi
 
-echo "[scx-scar] Installed to /usr/bin/scx_scar and /usr/bin/scar-ctl."
+echo "[scx-scar] Installed /usr/bin/{scx_scar,scar-ctl,scar-build,scar-run} and user slices."
 echo "[scx-scar] Start with systemd: sudo systemctl enable --now scx_scar"
-echo "[scx-scar] Or run directly    : sudo scx_scar --mode auto"
+echo "[scx-scar] Isolate apps    : scar-run browser <app> | scar-run build <cmd>"
+echo "[scx-scar] Or run directly : sudo scx_scar --mode auto"
 EOF
 chmod 0755 "$STAGE_DIR/install.sh"
 

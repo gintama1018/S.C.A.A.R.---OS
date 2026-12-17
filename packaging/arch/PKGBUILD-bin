@@ -5,13 +5,13 @@ pkgrel=1
 pkgdesc="Prebuilt static scx_scar sched_ext eBPF CPU scheduler and scar-ctl CLI from S.C.A.A.R. OS"
 arch=('x86_64')
 url="https://github.com/gintama1018/S.C.A.A.R.---OS"
-license=('GPL-2.0-only')
+license=('GPL-2.0-only' 'MIT')
 depends=('systemd')
 optdepends=('scx-tools: scx_loader / scxctl runtime management integration')
 backup=('etc/default/scx_scar')
-provides=('scx-scar' 'scx_scar' 'scar-ctl')
+provides=('scx-scar' 'scx_scar' 'scar-ctl' 'scar-run')
 conflicts=('scx-scar' 'scx-scar-git')
-source=("scx-scar-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/scx-scar-${pkgver}-linux-x86_64.tar.gz")
+source=("scx-scar-${pkgver}-linux-x86_64.tar.gz::https://github.com/gintama1018/S.C.A.A.R.---OS/releases/download/v${pkgver}/scx-scar-${pkgver}-linux-x86_64.tar.gz")
 sha256sums=('SKIP')
 
 package() {
@@ -19,8 +19,15 @@ package() {
   install -Dm755 "${root}/bin/scx_scar" "${pkgdir}/usr/bin/scx_scar"
   install -Dm755 "${root}/bin/scar-ctl" "${pkgdir}/usr/bin/scar-ctl"
   install -Dm755 "${root}/bin/scar-build" "${pkgdir}/usr/bin/scar-build"
+  install -Dm755 "${root}/bin/scar-run" "${pkgdir}/usr/bin/scar-run"
   install -Dm644 "${root}/systemd/scx_scar.service" "${pkgdir}/usr/lib/systemd/system/scx_scar.service"
   install -Dm644 "${root}/systemd/scx_scar.default" "${pkgdir}/etc/default/scx_scar"
+  install -Dm644 "${root}/systemd/user/scar-bgbrowser.slice" "${pkgdir}/usr/lib/systemd/user/scar-bgbrowser.slice"
+  install -Dm644 "${root}/systemd/user/scar-devbuild.slice" "${pkgdir}/usr/lib/systemd/user/scar-devbuild.slice"
+  install -Dm644 "${root}/systemd/user/scar-interactive.slice" "${pkgdir}/usr/lib/systemd/user/scar-interactive.slice"
   install -Dm644 "${root}/systemd/scx_loader.toml.example" "${pkgdir}/usr/share/doc/${pkgname}/scx_loader.toml.example"
   install -Dm644 "${root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "${root}/licenses/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${root}/licenses/LICENSE-GPL-2.0" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-GPL-2.0"
+  install -Dm644 "${root}/licenses/LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
 }

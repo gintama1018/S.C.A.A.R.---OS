@@ -6,7 +6,7 @@ _kver=6.12.122
 pkgdesc="S.C.A.A.R. OS sched_ext eBPF CPU scheduler (scx_scar) and cgroup control CLI (scar-ctl)"
 arch=('x86_64')
 url="https://github.com/gintama1018/S.C.A.A.R.---OS"
-license=('GPL-2.0-only')
+license=('GPL-2.0-only' 'MIT')
 depends=('libbpf' 'libelf' 'zlib' 'zstd' 'systemd')
 makedepends=('bpf' 'clang' 'llvm' 'pkgconf' 'cargo' 'rust' 'tar' 'xz')
 optdepends=(
@@ -77,10 +77,17 @@ check() {
 package() {
   local root="${srcdir}/S.C.A.A.R.---OS-${pkgver}"
   install -Dm755 "${srcdir}/bpfbuild/scx_scar" "${pkgdir}/usr/bin/scx_scar"
-  install -Dm755 "${root}/scheduler/target/release/scar-ctl" "${pkgdir}/usr/bin/scar-ctl"
+  install -Dm755 "${root}/target/release/scar-ctl" "${pkgdir}/usr/bin/scar-ctl"
   install -Dm755 "${root}/rootfs-overlay/usr/local/bin/scar-build" "${pkgdir}/usr/bin/scar-build"
+  install -Dm755 "${root}/packaging/bin/scar-run" "${pkgdir}/usr/bin/scar-run"
   install -Dm644 "${root}/packaging/systemd/scx_scar.service" "${pkgdir}/usr/lib/systemd/system/scx_scar.service"
   install -Dm644 "${root}/packaging/systemd/scx_scar.default" "${pkgdir}/etc/default/scx_scar"
+  install -Dm644 "${root}/packaging/systemd/scar-bgbrowser.slice" "${pkgdir}/usr/lib/systemd/user/scar-bgbrowser.slice"
+  install -Dm644 "${root}/packaging/systemd/scar-devbuild.slice" "${pkgdir}/usr/lib/systemd/user/scar-devbuild.slice"
+  install -Dm644 "${root}/packaging/systemd/scar-interactive.slice" "${pkgdir}/usr/lib/systemd/user/scar-interactive.slice"
   install -Dm644 "${root}/packaging/systemd/scx_loader.toml.example" "${pkgdir}/usr/share/doc/${pkgname}/scx_loader.toml.example"
   install -Dm644 "${root}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "${root}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${root}/LICENSE-GPL-2.0" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-GPL-2.0"
+  install -Dm644 "${root}/LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
 }

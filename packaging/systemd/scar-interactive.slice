@@ -1,0 +1,6 @@
+[Unit]
+Description=S.C.A.A.R. Interactive Desktop Slice
+Documentation=https://github.com/gintama1018/S.C.A.A.R.---OS
+
+[Slice]
+CPUWeight=400

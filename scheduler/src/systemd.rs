@@ -97,37 +97,19 @@ pub fn ensure_standalone_slices() -> Result<(), String> {
     Ok(())
 }
 
-pub fn read_bg_frozen_flag() -> bool {
-    let paths = [
-        PathBuf::from("/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze"),
-        PathBuf::from("/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze"),
-    ];
-    for p in paths {
-        if let Ok(s) = fs::read_to_string(&p) {
-            if s.trim() == "1" {
-                return true;
-            }
+pub fn discover_bg_freeze_paths(cgroup_root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for cand in [
+        cgroup_root.join("bgbrowser.slice").join("cgroup.freeze"),
+        cgroup_root
+            .join("scar-bgbrowser.slice")
+            .join("cgroup.freeze"),
+    ] {
+        if cand.exists() {
+            out.push(cand);
         }
     }
-    let uid = unsafe { libc::geteuid() };
-    let user_bg = PathBuf::from(format!(
-        "/sys/fs/cgroup/user.slice/user-{uid}.slice/user@{uid}.service/scar-bgbrowser.slice/cgroup.freeze"
-    ));
-    if let Ok(s) = fs::read_to_string(user_bg) {
-        return s.trim() == "1";
-    }
-    false
-}
-
-pub fn find_scar_bg_freeze_paths() -> Vec<PathBuf> {
-    let mut out = vec![PathBuf::from(
-        "/sys/fs/cgroup/bgbrowser.slice/cgroup.freeze",
-    )];
-    let scar_freeze = PathBuf::from("/sys/fs/cgroup/scar-bgbrowser.slice/cgroup.freeze");
-    if scar_freeze.exists() {
-        out.push(scar_freeze);
-    }
-    if let Ok(entries) = fs::read_dir("/sys/fs/cgroup/user.slice") {
+    if let Ok(entries) = fs::read_dir(cgroup_root.join("user.slice")) {
         for entry in entries.flatten() {
             let p = entry.path();
             let Some(name) = p.file_name().and_then(|s| s.to_str()) else {
@@ -150,8 +132,22 @@ pub fn find_scar_bg_freeze_paths() -> Vec<PathBuf> {
     out
 }
 
+pub fn read_bg_frozen_flag() -> bool {
+    discover_bg_freeze_paths(Path::new(CGROUP_ROOT))
+        .into_iter()
+        .any(|p| {
+            fs::read_to_string(p)
+                .map(|s| s.trim() == "1")
+                .unwrap_or(false)
+        })
+}
+
+pub fn find_scar_bg_freeze_paths() -> Vec<PathBuf> {
+    discover_bg_freeze_paths(Path::new(CGROUP_ROOT))
+}
+
 pub fn set_bg_freeze_direct(freeze: bool) -> Result<String, String> {
-    ensure_standalone_slices()?;
+    let slice_err = ensure_standalone_slices().err();
     let val = if freeze { "1" } else { "0" };
     let mut updated = 0usize;
     let mut first_err: Option<String> = None;
@@ -174,7 +170,9 @@ pub fn set_bg_freeze_direct(freeze: bool) -> Result<String, String> {
             runtime_backend_name()
         ))
     } else {
-        Err(first_err.unwrap_or_else(|| "no cgroup.freeze targets found".into()))
+        Err(first_err
+            .or(slice_err)
+            .unwrap_or_else(|| "no cgroup.freeze targets found".into()))
     }
 }
 
@@ -515,5 +513,34 @@ mod tests {
             slice_dir_for_name("devbuild.slice"),
             PathBuf::from("/sys/fs/cgroup/devbuild.slice")
         );
+    }
+
+    #[test]
+    fn discovers_system_and_user_delegated_bg_freeze_paths() {
+        let base = std::env::temp_dir().join(format!("scar-cg-test-{}", process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        let sys_bg = base.join("bgbrowser.slice");
+        let sys_scar_bg = base.join("scar-bgbrowser.slice");
+        let user_bg = base
+            .join("user.slice")
+            .join("user-1000.slice")
+            .join("user@1000.service")
+            .join("scar-bgbrowser.slice");
+
+        fs::create_dir_all(&sys_bg).unwrap();
+        fs::create_dir_all(&sys_scar_bg).unwrap();
+        fs::create_dir_all(&user_bg).unwrap();
+        fs::write(sys_bg.join("cgroup.freeze"), "0\n").unwrap();
+        fs::write(sys_scar_bg.join("cgroup.freeze"), "0\n").unwrap();
+        fs::write(user_bg.join("cgroup.freeze"), "0\n").unwrap();
+
+        let found = discover_bg_freeze_paths(&base);
+        assert!(found.contains(&sys_bg.join("cgroup.freeze")));
+        assert!(found.contains(&sys_scar_bg.join("cgroup.freeze")));
+        assert!(found.contains(&user_bg.join("cgroup.freeze")));
+        assert_eq!(found.len(), 3);
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
