@@ -25,7 +25,9 @@ if [ -f "$HOME/.bashrc" ]; then
 fi
 
 if [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null || true)" = "/dev/tty1" ] && [ -e /dev/dri/card0 ]; then
-  if command -v dbus-run-session >/dev/null 2>&1 && command -v sway >/dev/null 2>&1; then
+  if [ -x /usr/local/bin/scar-session ]; then
+    exec /usr/local/bin/scar-session
+  elif command -v dbus-run-session >/dev/null 2>&1 && command -v sway >/dev/null 2>&1; then
     exec dbus-run-session -- sway >"${XDG_RUNTIME_DIR}/sway.log" 2>&1
   fi
 fi

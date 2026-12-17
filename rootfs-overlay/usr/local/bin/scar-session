@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+mkdir -p \
+  "$HOME/Desktop" \
+  "$HOME/Documents" \
+  "$HOME/Downloads" \
+  "$HOME/Pictures/Screenshots" \
+  "$HOME/Projects"
+
+if command -v xdg-user-dirs-update >/dev/null 2>&1; then
+  xdg-user-dirs-update >/dev/null 2>&1 || true
+fi
+
+# Auto-start Wayland desktop once per boot; logout drops to the interactive greeter
+if [ ! -e "${XDG_RUNTIME_DIR}/.autologin-done" ]; then
+  : > "${XDG_RUNTIME_DIR}/.autologin-done"
+  dbus-run-session -- sway >"${XDG_RUNTIME_DIR}/sway.log" 2>&1 || true
+fi
+
+exec /usr/local/bin/scar-greeter

@@ -11,13 +11,13 @@ Sway Desktop Keybindings:
   Alt + B                Launch sandboxed Chromium (Wayland)
   Alt + F                Open Thunar file manager
   Alt + G                Open Galculator
-  Alt + C                Open S.C.A.A.R. Settings menu
-  Alt + P                Open Power & Lock menu
+  Alt + C                Open S.C.A.A.R. Settings (Wi-Fi, Display Scale, Night Light, About)
+  Alt + P                Open Power, Lock & Logout menu
   Alt + N                Open Wi-Fi / NetworkManager TUI (nmtui)
-  Alt + Ctrl + L         Lock screen (swaylock)
+  Alt + Ctrl + L         Lock screen (password: scar)
   Alt + Shift + D        Toggle auto <-> build-max (also Super+Shift+D)
   Alt + Shift + S        Area screenshot to clipboard (grim + slurp)
-  Print                  Full screenshot to /tmp/screenshot-*.png
+  Print                  Full screenshot to ~/Pictures/Screenshots/
   Alt + Shift + /        Show this Help & Shortcuts sheet
   Alt + H/J/K/L / Arrows Move focus across windows
   Alt + Shift + F        Toggle fullscreen for focused window

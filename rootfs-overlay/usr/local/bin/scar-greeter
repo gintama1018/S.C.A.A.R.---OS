@@ -1,0 +1,121 @@
+#!/bin/sh
+set -eu
+
+verify_user_password() {
+  target_user="$1"
+  pw="$2"
+  SCAR_AUTH_USER="$target_user" SCAR_AUTH_PASS="$pw" python3 - <<'PY'
+import os
+import pty
+import select
+import sys
+import time
+
+user = os.environ["SCAR_AUTH_USER"]
+pw = os.environ["SCAR_AUTH_PASS"]
+
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("su", ["su", "-c", "true", user])
+
+sent = False
+buf = b""
+deadline = time.monotonic() + 5.0
+while time.monotonic() < deadline:
+    r, _, _ = select.select([fd], [], [], 0.2)
+    if fd in r:
+        try:
+            chunk = os.read(fd, 1024)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        if not sent and b"password" in buf.lower():
+            os.write(fd, (pw + "\n").encode("utf-8"))
+            sent = True
+    done_pid, status = os.waitpid(pid, os.WNOHANG)
+    if done_pid == pid:
+        os.close(fd)
+        code = os.waitstatus_to_exitcode(status)
+        sys.exit(0 if code == 0 else 1)
+
+try:
+    os.close(fd)
+except OSError:
+    pass
+try:
+    _, status = os.waitpid(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+    sys.exit(0 if code == 0 else 1)
+except ChildProcessError:
+    sys.exit(1)
+PY
+}
+
+read_secret_line() {
+  stty -echo 2>/dev/null || true
+  trap 'stty echo 2>/dev/null || true' EXIT HUP INT TERM
+  IFS= read -r secret || secret=""
+  stty echo 2>/dev/null || true
+  trap - EXIT HUP INT TERM
+  printf '\n' >&2
+  printf '%s' "$secret"
+}
+
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+MSG=""
+
+while true; do
+  krel="$(uname -r 2>/dev/null || printf 'unknown')"
+  now="$(date '+%Y-%m-%d %H:%M %Z' 2>/dev/null || printf 'unknown')"
+  ops="$(cat /sys/kernel/sched_ext/root/ops 2>/dev/null || printf 'none')"
+
+  printf '\033[2J\033[H'
+  printf '\033[1;36m========================================================================\033[0m\n'
+  printf '\033[1;37m  S.C.A.A.R. OS Login Screen\033[0m\n'
+  printf '\033[0;37m  Kernel: %s  |  Scheduler: %s  |  %s\033[0m\n' "$krel" "$ops" "$now"
+  printf '\033[1;36m========================================================================\033[0m\n\n'
+  printf '  [1] Sign in as dev (Wayland Desktop - Sway)\n'
+  printf '  [2] Interactive Shell (dev bash on tty1)\n'
+  printf '  [3] Reboot System\n'
+  printf '  [4] Power Off\n\n'
+  if [ -n "$MSG" ]; then
+    printf '\033[1;31m  %s\033[0m\n\n' "$MSG"
+    MSG=""
+  fi
+  printf 'Select [1-4] (default 1): '
+  IFS= read -r choice || choice="1"
+  [ -z "$choice" ] && choice="1"
+
+  case "$choice" in
+    1)
+      printf 'Password for dev: '
+      pw="$(read_secret_line)"
+      if verify_user_password "dev" "$pw"; then
+        dbus-run-session -- sway >"${XDG_RUNTIME_DIR}/sway.log" 2>&1 || true
+      else
+        MSG="Authentication failed (default live password: scar)"
+      fi
+      ;;
+    2)
+      printf 'Password for dev: '
+      pw="$(read_secret_line)"
+      if verify_user_password "dev" "$pw"; then
+        clear 2>/dev/null || true
+        bash -l || true
+      else
+        MSG="Authentication failed (default live password: scar)"
+      fi
+      ;;
+    3)
+      exec /sbin/reboot
+      ;;
+    4)
+      exec /sbin/poweroff
+      ;;
+    *)
+      MSG="Unknown option '$choice'. Enter 1, 2, 3, or 4."
+      ;;
+  esac
+done

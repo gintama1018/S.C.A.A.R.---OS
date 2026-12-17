@@ -154,6 +154,7 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   firmware-amd-graphics \
   seatd \
   sway \
+  swaybg \
   waybar \
   foot \
   fuzzel \
@@ -169,6 +170,11 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   wireplumber \
   chromium \
   thunar \
+  thunar-volman \
+  udisks2 \
+  gvfs \
+  dosfstools \
+  xdg-user-dirs \
   galculator \
   gsimplecal \
   ncal \
@@ -178,6 +184,8 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   mako-notifier \
   libnotify-bin \
   wdisplays \
+  wlr-randr \
+  wlsunset \
   imv \
   mousepad \
   swaylock \
@@ -281,6 +289,12 @@ fi
 if [ -d "$ROOTFS_DIR/home/dev" ]; then
   chown -R 1000:1000 "$ROOTFS_DIR/home/dev"
 fi
+for chkpwd in "$ROOTFS_DIR/sbin/unix_chkpwd" "$ROOTFS_DIR/usr/sbin/unix_chkpwd"; do
+  if [ -e "$chkpwd" ]; then
+    chown 0:0 "$chkpwd"
+    chmod 4755 "$chkpwd"
+  fi
+done
 if [ -d "$ROOTFS_DIR/usr/local/bin" ]; then
   chmod 0755 "$ROOTFS_DIR/usr/local/bin"/* 2>/dev/null || true
   ln -sf /usr/local/bin/scar-chromium "$ROOTFS_DIR/usr/local/bin/dev-chromium"
@@ -326,10 +340,10 @@ echo "[scar-rootfs] Verifying PID 1, sched_ext, Wayland/Mesa, desktop apps, and 
 chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /bin/sh -c '
   for cmd in \
     /sbin/scar-init /sbin/scx_scar scar-ctl \
-    sway waybar foot fuzzel chromium \
-    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help \
+    sway swaybg waybar foot fuzzel chromium \
+    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help scar-session scar-greeter scar-about \
     thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
-    wdisplays imv mousepad swaylock swayidle xarchiver unzip zip \
+    wdisplays wlr-randr wlsunset xdg-user-dirs-update imv mousepad swaylock swayidle xarchiver unzip zip \
     gcc git node nvim nano rg seatd NetworkManager; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       echo "ERROR: Missing required executable inside rootfs: $cmd" >&2
@@ -337,6 +351,9 @@ chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:
     fi
   done
 '
+test -s "$ROOTFS_DIR/usr/share/backgrounds/scar-wallpaper.png"
+test -s "$ROOTFS_DIR/etc/pam.d/swaylock"
+test -s "$ROOTFS_DIR/etc/polkit-1/rules.d/50-scar-udisks.rules"
 test -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"
 test "$(readlink "$ROOTFS_DIR/sbin/init")" = "/sbin/scar-init"
 test "$(readlink "$ROOTFS_DIR/sbin/poweroff")" = "/sbin/scar-init"

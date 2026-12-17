@@ -4,7 +4,7 @@
   "height": 28,
   "spacing": 6,
   "modules-left": ["sway/workspaces", "custom/scar"],
-  "modules-right": ["custom/volume", "network", "cpu", "battery", "clock", "custom/settings", "custom/power"],
+  "modules-right": ["backlight", "custom/volume", "network", "cpu", "battery", "clock", "custom/settings", "custom/power"],
   "sway/workspaces": {
     "disable-scroll": true,
     "all-outputs": true
@@ -13,6 +13,12 @@
     "exec": "scar-ctl statusbar --stream --interval 2",
     "return-type": "json",
     "on-click": "/usr/local/bin/scar-toggle-mode"
+  },
+  "backlight": {
+    "format": "Brt {percent}%",
+    "on-scroll-up": "brightnessctl set +5%",
+    "on-scroll-down": "brightnessctl set 5%-",
+    "tooltip-format": "Brightness: {percent}% (scroll to adjust)"
   },
   "custom/volume": {
     "exec": "/usr/local/bin/scar-volumebar",

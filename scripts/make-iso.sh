@@ -46,14 +46,24 @@ KREL="$(cat "$OUT_DIR/kernel/kernel.release" 2>/dev/null || echo '6.12.122-ginta
 
 cat > "$WORK_ISO/boot/grub/grub.cfg" <<EOF
 set default=0
-set timeout=1
+set timeout=3
+
+set menu_color_normal=light-gray/black
+set menu_color_highlight=white/blue
+set color_normal=light-gray/black
+set color_highlight=light-cyan/black
 
 serial --unit=0 --speed=115200
 terminal_input console serial
 terminal_output console serial
 
-menuentry "S.C.A.A.R. OS (Phase 5 - Linux ${KREL})" {
+menuentry "S.C.A.A.R. OS (Linux ${KREL} - Wayland Desktop)" {
     linux /boot/bzImage console=tty0 console=ttyS0,115200 loglevel=6
+    initrd /boot/initramfs.cpio.zst
+}
+
+menuentry "S.C.A.A.R. OS (Safe Graphics - Nomodeset)" {
+    linux /boot/bzImage console=tty0 console=ttyS0,115200 loglevel=6 nomodeset
     initrd /boot/initramfs.cpio.zst
 }
 

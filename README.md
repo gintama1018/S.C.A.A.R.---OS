@@ -144,24 +144,25 @@ Extracted directly from [rootfs-overlay/home/dev/.config/sway/config](rootfs-ove
 | `Alt + G` | Launch `galculator` GUI calculator |
 | `Alt + C` | Open S.C.A.A.R. Settings menu ([scar-settings](rootfs-overlay/usr/local/bin/scar-settings)) |
 | `Alt + P` | Open Power & Lock menu ([scar-power](rootfs-overlay/usr/local/bin/scar-power)) |
-| `Alt + Ctrl + L` | Lock screen with `swaylock -f -c 0f1419` |
+| `Alt + Ctrl + L` | Lock screen with styled `swaylock` ([config](rootfs-overlay/home/dev/.config/swaylock/config), password `scar`) |
 | `Alt + N` | Open NetworkManager TUI (`nmtui`) for Wi-Fi / wired setup |
 | `Alt + Shift + D` or `Super + Shift + D` | Toggle `auto <-> build-max` ([scar-toggle-mode](rootfs-overlay/usr/local/bin/scar-toggle-mode)) with instant `SIGUSR1` Waybar refresh |
-| `Alt + Shift + S` / `Print` | Capture region to clipboard (`grim`/`slurp`/`wl-copy`) or fullscreen PNG to `/tmp/` |
+| `Alt + Shift + S` / `Print` | Capture region to clipboard (`grim`/`slurp`/`wl-copy`) or fullscreen PNG to `~/Pictures/Screenshots/` |
 | `Alt + Shift + /` | Open interactive shortcuts & CLI cheat-sheet ([scar-help](rootfs-overlay/usr/local/bin/scar-help)) |
 | `Alt + H/J/K/L` or Arrow Keys | Focus movement across windows |
 | `Alt + Shift + F` / `Alt + W` / `Alt + S` / `Alt + E` | Fullscreen toggle / tabbed / stacking / toggle split layout |
 | `Alt + Shift + -` / `Alt + -` | Move focused window to scratchpad / show scratchpad |
 | `Alt + 1..4`, `Alt + Shift + 1..4` | Switch workspace / move window to workspace |
-| `Alt + Shift + Q` / `Alt + Shift + R` / `Alt + Shift + E` | Kill focused window / reload Sway config / exit Sway session |
+| `Alt + Shift + Q` / `Alt + Shift + R` / `Alt + Shift + E` | Kill focused window / reload Sway config / logout to login screen ([scar-greeter](rootfs-overlay/usr/local/bin/scar-greeter)) |
 | `XF86MonBrightnessUp/Down`, `XF86AudioRaise/Lower/Mute` | Adjust display backlight (`brightnessctl`) and PipeWire sink volume (`wpctl`) |
 
 ### Bundled Desktop Environment, Networking & Applications
 
 Verified in [scripts/build-rootfs.sh](scripts/build-rootfs.sh) and [rootfs-overlay/](rootfs-overlay/):
 
-- **Compositor, Bar & Notifications:** `sway`, `waybar` ([waybar/config](rootfs-overlay/home/dev/.config/waybar/config): workspace switcher, streaming `SCAR[scar:mode] <ram> z:<zram> d:<disp>` telemetry badge via `scar-ctl statusbar --stream --interval 2` with `SIGUSR1` refresh, signal-driven `scar-volumebar`, clickable `network` -> `nmtui`, clickable `cpu` -> `scar-ctl stats --watch --interval 1`, `battery`, `clock` `{:%d %b %H:%M}` with calendar tooltip + click `gsimplecal`, `[Cfg]`, `[Pwr]`), `mako-notifier`, `swaylock`, `fuzzel`, `foot`.
-- **Daily Desktop Apps:** `thunar` (file manager with **Open Terminal Here** via [uca.xml](rootfs-overlay/home/dev/.config/Thunar/uca.xml)), `galculator` + `bc` (calculator), `gsimplecal` + `ncal` (`cal`), `mousepad` (text editor), `imv` (symlinked from `imv-wayland`), `xarchiver` + `unzip` + `zip`, `wdisplays` (Wayland monitor layout), `pavucontrol` (audio mixer).
+- **Boot, Login & Lock Screen:** Styled GRUB menu (`timeout=3`, standard Wayland entry + `Safe Graphics - Nomodeset` + `Verbose Debug Serial`), fast first-boot Wayland session ([scar-session](rootfs-overlay/usr/local/bin/scar-session)), interactive login screen on logout/exit ([scar-greeter](rootfs-overlay/usr/local/bin/scar-greeter)), and PAM-backed `swaylock` lock screen ([swaylock PAM](rootfs-overlay/etc/pam.d/swaylock)).
+- **Compositor, Wallpaper, Display & Bar:** `sway`, `swaybg` ([scar-wallpaper.png](rootfs-overlay/usr/share/backgrounds/scar-wallpaper.png)), `wlr-randr` + `wdisplays` (output resolution & scale presets), `wlsunset` (warm screen Night Light toggle), `waybar` ([waybar/config](rootfs-overlay/home/dev/.config/waybar/config): workspace switcher, streaming `SCAR[scar:mode] <ram> z:<zram> d:<disp>` badge, `backlight`, `scar-volumebar`, clickable `network`/`cpu`/`clock`, `[Cfg]`, `[Pwr]`), `mako-notifier`, `fuzzel`, `foot`.
+- **Daily Desktop Apps & USB Media:** `thunar` (`thunar-volman` + `udisks2` + `gvfs` + `dosfstools` + [50-scar-udisks.rules](rootfs-overlay/etc/polkit-1/rules.d/50-scar-udisks.rules) for removable USB drives while keeping internal host drives restricted, **Open Terminal Here** via [uca.xml](rootfs-overlay/home/dev/.config/Thunar/uca.xml)), `xdg-user-dirs` (`Desktop`, `Documents`, `Downloads`, `Pictures/Screenshots`, `Projects`), `scar-about` system info, `galculator` + `bc`, `gsimplecal` + `ncal`, `mousepad`, `imv`, `xarchiver` + `unzip` + `zip`, `pavucontrol`.
 - **Developer Toolchain & Browser:** Sandboxed `chromium` (`--ozone-platform=wayland`, `--disk-cache-dir=/tmp/chrome-cache`, hardware rasterization flags on Intel `0x8086` / AMD `0x1002`), `build-essential` (`gcc`/`g++`/`make`), `cmake`, `git`, `python3`, `nodejs`, `npm`, `neovim`, `nano`, `tmux`, `ripgrep`, `curl`, `openssh-client`.
 - **Graphics, Audio & Wireless Firmware:** Mesa/Vulkan (`libgl1-mesa-dri`, `libegl-mesa0`, `libgbm1`, `libgles2`, `mesa-vulkan-drivers`, `mesa-va-drivers`), PipeWire (`pipewire`, `pipewire-alsa`, `pipewire-pulse`, `wireplumber`, `alsa-utils`), `NetworkManager` + `wpasupplicant` + `iw` + `rfkill`, `chrony` (default timezone `Asia/Kolkata`, configurable live in `scar-settings`), `firmware-iwlwifi`, `firmware-realtek`, `firmware-atheros`, and `firmware-amd-graphics`.
 - **Installer Status:** None. S.C.A.A.R. OS runs strictly as a live RAM session (`rootfs.squashfs` + `tmpfs` `overlayfs`) and leaves internal host drives unmounted and untouched.

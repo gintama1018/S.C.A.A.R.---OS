@@ -2,17 +2,17 @@
 set -eu
 
 if [ "${1:-}" = "--list" ]; then
-  printf 'Lock Screen\nExit Sway Session\nReload Desktop Config\nReboot System\nPower Off\n'
+  printf 'Lock Screen\nLogout (Login Screen)\nReload Desktop Config\nReboot System\nPower Off\n'
   exit 0
 fi
 
-choice="$(printf 'Lock Screen\nExit Sway Session\nReload Desktop Config\nReboot System\nPower Off\n' | fuzzel --dmenu --prompt='Power> ' --lines=5 || true)"
+choice="$(printf 'Lock Screen\nLogout (Login Screen)\nReload Desktop Config\nReboot System\nPower Off\n' | fuzzel --dmenu --prompt='Power> ' --lines=5 || true)"
 
 case "$choice" in
   "Lock Screen")
-    exec swaylock -f -c 0f1419
+    exec swaylock -f
     ;;
-  "Exit Sway Session")
+  "Logout (Login Screen)")
     exec swaymsg exit
     ;;
   "Reload Desktop Config")

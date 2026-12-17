@@ -1,0 +1,10 @@
+// Allow desktop user `dev` to mount and eject removable USB drives via udisks2/Thunar
+// without systemd-logind, while keeping internal system disks restricted.
+polkit.addRule(function(action, subject) {
+    if ((action.id == "org.freedesktop.udisks2.filesystem-mount" ||
+         action.id == "org.freedesktop.udisks2.eject-media" ||
+         action.id == "org.freedesktop.udisks2.power-off-drive") &&
+        subject.user == "dev") {
+        return polkit.Result.YES;
+    }
+});

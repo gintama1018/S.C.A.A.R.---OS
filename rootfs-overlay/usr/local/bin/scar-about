@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+pretty_os="$(sed -n 's/^PRETTY_NAME="\([^"]*\)"/\1/p' /etc/os-release 2>/dev/null || printf 'S.C.A.A.R. OS')"
+krel="$(uname -r 2>/dev/null || printf 'unknown')"
+pid1="$(ps -p 1 -o comm= 2>/dev/null || printf 'unknown')"
+cpu_model="$(awk -F': *' '/^model name/{print $2; exit}' /proc/cpuinfo 2>/dev/null || printf 'x86_64')"
+cpus="$(nproc 2>/dev/null || printf '?')"
+uptime_str="$(cut -d' ' -f1 /proc/uptime 2>/dev/null || printf '?')"
+
+printf '========================================================================\n'
+printf '  About %s\n' "$pretty_os"
+printf '========================================================================\n'
+printf 'Host      : %s (uptime %ss)\n' "$(hostname 2>/dev/null || printf 'scar-os')" "$uptime_str"
+printf 'Kernel    : %s | PID 1: %s\n' "$krel" "$pid1"
+printf 'CPU       : %s (%s cores)\n' "$cpu_model" "$cpus"
+printf '\n--- Scheduler (sched_ext) ---\n'
+scar-ctl status 2>/dev/null || printf 'sched_ext unavailable\n'
+printf '\n--- Memory & zram0 Swap ---\n'
+free -h 2>/dev/null || true
+swapon --show 2>/dev/null || true
+if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wlr-randr >/dev/null 2>&1; then
+  printf '\n--- Displays ---\n'
+  wlr-randr 2>/dev/null | grep -E '^(HDMI|DP|eDP|Virtual|VGA|LVDS)|current' || true
+fi
+printf '\n--- Block & Removable Storage ---\n'
+lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT 2>/dev/null || true
+printf '========================================================================\n'
