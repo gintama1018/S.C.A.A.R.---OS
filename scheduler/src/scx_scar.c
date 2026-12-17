@@ -383,6 +383,7 @@ int main(int argc, char **argv)
     struct scx_scar_bpf *skel = NULL;
     struct bpf_link *exec_link = NULL;
     struct bpf_link *ops_link = NULL;
+    bool kernel_ejected = false;
     int rc = 1;
 
     memset(&sa, 0, sizeof(sa));
@@ -459,7 +460,6 @@ int main(int argc, char **argv)
     int nr_cpus = libbpf_num_possible_cpus();
     unsigned int wake_s = (opts.print_stats && opts.stats_interval_s < 3U) ? opts.stats_interval_s : 3U;
     unsigned int elapsed_s = 0;
-    bool kernel_ejected = false;
 
     while (!g_exiting) {
         int poll_rc = poll(NULL, 0, (int)(wake_s * 1000U));
