@@ -1,0 +1,11 @@
+{
+  "HomepageLocation": "file:///usr/share/scar-os/startpage/index.html",
+  "HomepageIsNewTabPage": false,
+  "NewTabPageLocation": "file:///usr/share/scar-os/startpage/index.html",
+  "ShowHomeButton": true,
+  "RestoreOnStartup": 4,
+  "RestoreOnStartupURLs": [
+    "file:///usr/share/scar-os/startpage/index.html"
+  ],
+  "BrowserThemeColor": "#faf5ee"
+}

@@ -10,7 +10,7 @@ export GDK_BACKEND="wayland"
 export SDL_VIDEODRIVER="wayland"
 export QT_QPA_PLATFORM="wayland"
 export MOZ_ENABLE_WAYLAND=1
-export GTK_THEME="Adwaita:dark"
+export GTK_THEME="Adwaita"
 export WLR_RENDERER_ALLOW_SOFTWARE=1
 
 # Use hardware GLES2 on real Intel/AMD GPUs; use pixman fallback on virtual/QEMU DRM

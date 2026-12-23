@@ -19,6 +19,7 @@ fi
 ARGS="
   --ozone-platform=wayland
   --enable-features=UseOzonePlatform,VaapiVideoDecoder,WaylandWindowDecorations
+  --blink-settings=preferredColorScheme=1
   --disk-cache-dir=/tmp/chrome-cache
   --no-first-run
   --no-default-browser-check

@@ -1,18 +1,25 @@
-# S.C.A.A.R. OS Sway Compositor Config
+# S.C.A.A.R. OS Sway Compositor Config — Sahara Warm Minimalism
 # Use Mod1 (Alt) so Windows hosts running QEMU do not intercept Super shortcuts
 set $mod Mod1
 set $term foot
 set $menu fuzzel
 
+# Safe default mode for virtual QEMU adapters without affecting bare-metal displays
+output Virtual-1 mode 1280x720
 output * bg /usr/share/backgrounds/scar-wallpaper.png fill
 
-font pango:DejaVu Sans Mono 10
-default_border pixel 2
-gaps inner 6
-gaps outer 2
+font pango:Manrope 10
+default_border pixel 1
+default_floating_border pixel 1
+gaps inner 12
+gaps outer 12
+smart_gaps off
 
-client.focused          #58a6ff #161b22 #e6edf3 #58a6ff   #58a6ff
-client.unfocused        #30363d #0f1419 #8b949e #30363d   #30363d
+# Sahara Design Tokens (zero neon, warm linen & burnt sienna)
+client.focused          #c2652a #faf5ee #2b2420 #c2652a #c2652a
+client.focused_inactive #d8d0c8 #f3ece2 #6e645c #d8d0c8 #d8d0c8
+client.unfocused        #d8d0c8 #f3ece2 #6e645c #d8d0c8 #d8d0c8
+client.urgent           #8c3c3c #faf5ee #8c3c3c #8c3c3c #8c3c3c
 
 input type:touchpad {
     tap enabled
@@ -27,8 +34,10 @@ bindsym $mod+b exec /usr/local/bin/scar-chromium
 bindsym $mod+f exec thunar
 bindsym $mod+g exec galculator
 bindsym $mod+c exec /usr/local/bin/scar-settings
+bindsym $mod+Shift+c exec /usr/local/bin/scar-center
 bindsym $mod+p exec /usr/local/bin/scar-power
 bindsym $mod+Ctrl+l exec swaylock -f
+bindsym $mod+Shift+b exec /usr/local/bin/scar-toggle-mode
 bindsym $mod+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym Mod4+Shift+d exec /usr/local/bin/scar-toggle-mode
 bindsym $mod+n exec $term -T "S.C.A.A.R. Wi-Fi (nmtui)" nmtui
@@ -73,7 +82,8 @@ bindsym $mod+Shift+4 move container to workspace number 4
 floating_modifier $mod normal
 
 for_window [app_id="(?i).*(galculator|gsimplecal|pavucontrol|wdisplays).*"] floating enable
-for_window [title="S\.C\.A\.A\.R\. (Wi-Fi|Security Audit|Benchmark|Help|About).*"] floating enable
+for_window [title="S\.C\.A\.A\.R\. (Wi-Fi|Security Audit|Benchmark|Help|About|Control Center).*"] floating enable
+for_window [title=".*Sahara Control Center.*"] floating enable, resize set 980 680, move position center
 
 bar {
     swaybar_command waybar

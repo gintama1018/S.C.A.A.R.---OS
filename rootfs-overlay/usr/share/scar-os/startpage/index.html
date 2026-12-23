@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>S.C.A.A.R. OS</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    min-height: 100vh;
+    background: #faf5ee;
+    color: #2b2420;
+    font-family: "Manrope", "DejaVu Sans", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 24px;
+  }
+  .wrap {
+    width: 100%;
+    max-width: 680px;
+    text-align: center;
+  }
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: #6e645c;
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-family: "EB Garamond", "Georgia", serif;
+    font-size: 56px;
+    font-weight: 500;
+    line-height: 1.05;
+    letter-spacing: -0.015em;
+    color: #2b2420;
+    margin-bottom: 14px;
+  }
+  .accent-line {
+    width: 48px;
+    height: 2px;
+    background: #c2652a;
+    margin: 0 auto 34px;
+    border-radius: 2px;
+  }
+  .search-form {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 34px;
+  }
+  .search-form input {
+    flex: 1;
+    padding: 14px 18px;
+    border-radius: 8px;
+    border: 1px solid rgba(216, 208, 200, 0.85);
+    background: #fffdf9;
+    color: #2b2420;
+    font-family: inherit;
+    font-size: 15px;
+    outline: none;
+    box-shadow: 0 2px 16px rgba(58, 48, 42, 0.04);
+  }
+  .search-form input:focus {
+    border-color: #c2652a;
+  }
+  .search-form button {
+    padding: 14px 22px;
+    border-radius: 8px;
+    border: none;
+    background: #c2652a;
+    color: #fffdf9;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .search-form button:hover {
+    background: #a85420;
+  }
+  .links {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-bottom: 42px;
+  }
+  .card-link {
+    display: block;
+    text-decoration: none;
+    background: #fffdf9;
+    border: 1px solid rgba(216, 208, 200, 0.60);
+    border-radius: 8px;
+    padding: 18px 14px;
+    color: #2b2420;
+    box-shadow: 0 2px 16px rgba(58, 48, 42, 0.04);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .card-link:hover {
+    border-color: #c2652a;
+    background: #f3ece2;
+  }
+  .card-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 3px;
+  }
+  .card-sub {
+    font-size: 12px;
+    color: #6e645c;
+  }
+  footer {
+    font-size: 12px;
+    color: #6e645c;
+    letter-spacing: 0.02em;
+  }
+  @media (max-width: 600px) {
+    .links { grid-template-columns: repeat(2, 1fr); }
+    h1 { font-size: 40px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="eyebrow">S.C.A.A.R. OS &middot; Sahara Desktop</div>
+    <h1>Sun-Baked Simplicity.</h1>
+    <div class="accent-line"></div>
+
+    <form class="search-form" action="https://duckduckgo.com/" method="get">
+      <input type="text" name="q" placeholder="Search documentation, crates, or the web..." autofocus>
+      <button type="submit">Search</button>
+    </form>
+
+    <nav class="links" aria-label="Developer Links">
+      <a class="card-link" href="https://github.com/gintama1018/S.C.A.A.R.---OS">
+        <div class="card-title">S.C.A.A.R. Repo</div>
+        <div class="card-sub">Source &amp; Releases</div>
+      </a>
+      <a class="card-link" href="https://docs.kernel.org/scheduler/sched-ext.html">
+        <div class="card-title">sched_ext</div>
+        <div class="card-sub">Kernel Docs</div>
+      </a>
+      <a class="card-link" href="https://doc.rust-lang.org/">
+        <div class="card-title">Rust Docs</div>
+        <div class="card-sub">Std &amp; Book</div>
+      </a>
+      <a class="card-link" href="https://developer.mozilla.org/">
+        <div class="card-title">MDN</div>
+        <div class="card-sub">Web Platform</div>
+      </a>
+    </nav>
+
+    <footer>Linux 6.12 &middot; sched_ext scx_scar &middot; Wayland &middot; Offline Start Page</footer>
+  </div>
+</body>
+</html>

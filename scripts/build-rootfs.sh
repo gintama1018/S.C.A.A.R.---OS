@@ -163,6 +163,9 @@ chroot "$ROOTFS_DIR" /usr/bin/env DEBIAN_FRONTEND=noninteractive apt-get install
   grim \
   slurp \
   fonts-dejavu-core \
+  fontconfig \
+  fonts-ebgaramond \
+  fonts-jetbrains-mono \
   alsa-utils \
   pipewire \
   pipewire-alsa \
@@ -272,6 +275,13 @@ while IFS= read -r rel; do
   chown -h 0:0 "$ROOTFS_DIR/$rel"
 done < <(cd "$ROOT_DIR/rootfs-overlay" && find . -mindepth 1 ! -name '.gitkeep' -printf '%P\n')
 chmod 0755 "$ROOTFS_DIR/etc/nftables.conf"
+if [ -f "$ROOTFS_DIR/usr/share/scar-os/control-center/server.py" ]; then
+  chmod 0755 "$ROOTFS_DIR/usr/share/scar-os/control-center/server.py"
+fi
+if [ -d "$ROOTFS_DIR/usr/share/fonts/truetype/sahara" ]; then
+  chmod 0644 "$ROOTFS_DIR/usr/share/fonts/truetype/sahara"/* 2>/dev/null || true
+fi
+chroot "$ROOTFS_DIR" fc-cache -f >/dev/null 2>&1 || true
 printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "$ROOTFS_DIR/etc/resolv.conf"
 chown 0:0 "$ROOTFS_DIR/etc/resolv.conf"
 : > "$ROOTFS_DIR/etc/motd"
@@ -341,8 +351,8 @@ chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:
   for cmd in \
     /sbin/scar-init /sbin/scx_scar scar-ctl \
     sway swaybg waybar foot fuzzel chromium \
-    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help scar-session scar-greeter scar-about \
-    thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
+    scar-chromium scar-build scar-audit scar-settings scar-power scar-volumebar scar-help scar-session scar-greeter scar-about scar-center scar-frozen-status \
+    fc-cache thunar galculator gsimplecal cal ncal bc pavucontrol pactl mako notify-send \
     wdisplays wlr-randr wlsunset xdg-user-dirs-update imv mousepad swaylock swayidle xarchiver unzip zip \
     gcc git node nvim nano rg seatd NetworkManager; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
@@ -352,6 +362,13 @@ chroot "$ROOTFS_DIR" /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:
   done
 '
 test -s "$ROOTFS_DIR/usr/share/backgrounds/scar-wallpaper.png"
+test -s "$ROOTFS_DIR/usr/share/fonts/truetype/sahara/Manrope.ttf"
+test -s "$ROOTFS_DIR/usr/share/scar-os/control-center/index.html"
+test -s "$ROOTFS_DIR/usr/share/scar-os/control-center/server.py"
+test -s "$ROOTFS_DIR/usr/share/scar-os/startpage/index.html"
+test -s "$ROOTFS_DIR/etc/chromium/policies/managed/sahara.json"
+test -s "$ROOTFS_DIR/home/dev/.config/foot/foot-dark.ini"
+test -s "$ROOTFS_DIR/home/dev/.config/gtk-4.0/settings.ini"
 test -s "$ROOTFS_DIR/etc/pam.d/swaylock"
 test -s "$ROOTFS_DIR/etc/polkit-1/rules.d/50-scar-udisks.rules"
 test -s "$ROOTFS_DIR/etc/ssl/certs/ca-certificates.crt"

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Sahara Control Center
+Comment=Manage scx_scar scheduler modes, bgbrowser.slice freeze, telemetry, and quick launch
+Exec=/usr/local/bin/scar-center
+Terminal=false
+Type=Application
+Icon=preferences-system
+Categories=Settings;System;

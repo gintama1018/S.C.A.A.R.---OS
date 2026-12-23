@@ -5,17 +5,18 @@ cat <<'EOF'
 ========================================================================
   S.C.A.A.R. OS Desktop Shortcuts & CLI Reference ($mod = Alt)
 ========================================================================
-Sway Desktop Keybindings:
-  Alt + Enter            Open Foot terminal
-  Alt + D                Open Fuzzel app launcher
-  Alt + B                Launch sandboxed Chromium (Wayland)
+Sway Desktop Keybindings (Sahara Warm Minimalism):
+  Alt + Enter            Open Foot terminal (Sahara Warm Paper)
+  Alt + D                Open Fuzzel app launcher (scar >)
+  Alt + B                Launch sandboxed Chromium (Sahara Start Page)
   Alt + F                Open Thunar file manager
   Alt + G                Open Galculator
-  Alt + C                Open S.C.A.A.R. Settings (Wi-Fi, Display Scale, Night Light, About)
+  Alt + Shift + C        Open Sahara Control Center (also top-bar Cfg)
+  Alt + C                Open quick Settings menu
   Alt + P                Open Power, Lock & Logout menu
   Alt + N                Open Wi-Fi / NetworkManager TUI (nmtui)
   Alt + Ctrl + L         Lock screen (password: scar)
-  Alt + Shift + D        Toggle auto <-> build-max (also Super+Shift+D)
+  Alt + Shift + B        Toggle Auto <-> Build-Max (also Alt+Shift+D)
   Alt + Shift + S        Area screenshot to clipboard (grim + slurp)
   Print                  Full screenshot to ~/Pictures/Screenshots/
   Alt + Shift + /        Show this Help & Shortcuts sheet
@@ -26,7 +27,10 @@ Sway Desktop Keybindings:
   Alt + 1..4             Switch workspace (Alt+Shift+1..4 moves window)
   Alt + Shift + Q        Close focused window
   Alt + Shift + R        Reload Sway configuration
-  Alt + Shift + E        Exit Sway session
+  Alt + Shift + E        Logout to login screen (scar-greeter)
+
+Optional Dark Espresso Terminal:
+  foot -c ~/.config/foot/foot-dark.ini
 
 sched_ext & System CLI (scar-ctl):
   scar-ctl status [--json]            Show scheduler & slice state

@@ -1,5 +1,7 @@
+/* S.C.A.A.R. OS — Sahara Warm Minimalism Waybar (GTK3 CSS) */
+
 * {
-  font-family: "DejaVu Sans Mono", monospace;
+  font-family: "Manrope", "DejaVu Sans", sans-serif;
   font-size: 12px;
   border: none;
   border-radius: 0;
@@ -7,54 +9,167 @@
 }
 
 window#waybar {
-  background-color: #0d1117;
-  color: #e6edf3;
-  border-bottom: 1px solid #30363d;
+  background-color: #faf5ee;
+  color: #2b2420;
+  border-bottom: 1px solid rgba(216, 208, 200, 0.60);
+  box-shadow: 0 2px 16px rgba(58, 48, 42, 0.04);
+}
+
+#custom-brand {
+  font-family: "EB Garamond", "Georgia", serif;
+  font-size: 15px;
+  font-weight: bold;
+  letter-spacing: 0.02em;
+  color: #2b2420;
+  padding: 0 10px 0 14px;
+}
+
+#workspaces {
+  padding: 0 4px;
 }
 
 #workspaces button {
-  padding: 0 8px;
-  color: #8b949e;
-  background-color: transparent;
+  padding: 3px 10px;
+  margin: 6px 2px;
+  border-radius: 8px;
+  color: #6e645c;
+  background-color: #f3ece2;
+  border: 1px solid rgba(216, 208, 200, 0.50);
+  font-weight: 600;
+}
+
+#workspaces button:hover {
+  background-color: #ebe1d3;
+  color: #2b2420;
 }
 
 #workspaces button.focused {
-  color: #ffffff;
-  background-color: #1f6feb;
+  background-color: #c2652a;
+  color: #fffdf9;
+  border-color: #c2652a;
+}
+
+#workspaces button.urgent {
+  background-color: #8c3c3c;
+  color: #fffdf9;
+  border-color: #8c3c3c;
 }
 
 #custom-scar {
-  padding: 0 8px;
-  font-weight: bold;
-  background-color: #161b22;
-  color: #3fb950;
+  padding: 3px 10px;
+  margin: 6px 2px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 11.5px;
+  background-color: #f3ece2;
+  color: #2b2420;
+  border: 1px solid rgba(216, 208, 200, 0.60);
 }
 
 #custom-scar.build-max {
-  background-color: #6e1414;
-  color: #ffdcd7;
+  background-color: #c2652a;
+  color: #fffdf9;
+  border-color: #c2652a;
 }
 
 #custom-scar.battery {
-  background-color: #4d3800;
-  color: #f2cc60;
+  background-color: #f1e3ce;
+  color: #6e451b;
+  border-color: rgba(194, 101, 42, 0.40);
 }
 
-#backlight, #custom-volume, #network, #cpu, #memory, #battery, #clock, #custom-settings, #custom-power {
-  padding: 0 5px;
-  color: #c9d1d9;
+#custom-frozen {
+  padding: 3px 10px;
+  margin: 6px 2px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  background-color: #8c3c3c;
+  color: #fffdf9;
+  border: 1px solid #8c3c3c;
+}
+
+#custom-frozen.hidden {
+  padding: 0;
+  margin: 0;
+  border: none;
+  background-color: transparent;
+}
+
+#backlight,
+#custom-volume,
+#network,
+#cpu,
+#battery,
+#clock {
+  padding: 3px 8px;
+  margin: 6px 1px;
+  color: #6e645c;
+  font-weight: 500;
+}
+
+#clock {
+  color: #2b2420;
+  font-weight: 600;
 }
 
 #custom-volume.muted {
-  color: #d29922;
+  color: #8c3c3c;
+}
+
+#battery.warning {
+  color: #c2652a;
+  font-weight: 600;
+}
+
+#battery.critical {
+  color: #8c3c3c;
+  font-weight: 700;
+}
+
+#custom-settings,
+#custom-power {
+  padding: 3px 11px;
+  margin: 6px 2px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 11.5px;
+  background-color: #fffdf9;
+  color: #2b2420;
+  border: 1px solid rgba(216, 208, 200, 0.85);
 }
 
 #custom-settings {
-  color: #58a6ff;
-  font-weight: bold;
+  color: #c2652a;
+}
+
+#custom-settings:hover {
+  background-color: #c2652a;
+  color: #fffdf9;
+  border-color: #c2652a;
 }
 
 #custom-power {
-  color: #f85149;
-  font-weight: bold;
+  margin-right: 12px;
+  color: #8c3c3c;
+}
+
+#custom-power:hover {
+  background-color: #8c3c3c;
+  color: #fffdf9;
+  border-color: #8c3c3c;
+}
+
+tooltip {
+  background-color: #fffdf9;
+  color: #2b2420;
+  border: 1px solid rgba(216, 208, 200, 0.85);
+  border-radius: 8px;
+  box-shadow: 0 2px 16px rgba(58, 48, 42, 0.08);
+}
+
+tooltip label {
+  color: #2b2420;
+  padding: 4px 6px;
 }

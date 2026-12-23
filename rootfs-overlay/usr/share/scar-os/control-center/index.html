@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sahara Control Center — S.C.A.A.R. OS</title>
+<style>
+  :root {
+    --primary: #c2652a;
+    --primary-hover: #a85420;
+    --bg: #faf5ee;
+    --card: #fffdf9;
+    --surface-low: #f3ece2;
+    --tertiary: #8c3c3c;
+    --ink: #2b2420;
+    --muted: #6e645c;
+    --border: rgba(216, 208, 200, 0.60);
+    --shadow: 0 2px 16px rgba(58, 48, 42, 0.04);
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Manrope", "DejaVu Sans", sans-serif;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  .shell {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 36px 28px 40px;
+  }
+  header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 28px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+  h1 {
+    font-family: "EB Garamond", "Georgia", serif;
+    font-size: 42px;
+    font-weight: 500;
+    line-height: 1.04;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+  }
+  .pills {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 14px;
+    border-radius: var(--radius);
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--surface-low);
+    color: var(--ink);
+    border: 1px solid var(--border);
+  }
+  .pill.build-max {
+    background: var(--primary);
+    color: var(--card);
+    border-color: var(--primary);
+  }
+  .pill.frozen {
+    background: var(--tertiary);
+    color: var(--card);
+    border-color: var(--tertiary);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 28px 30px;
+  }
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  h2 {
+    font-family: "EB Garamond", "Georgia", serif;
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 1.15;
+    color: var(--ink);
+  }
+  .meta {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .mode-btn {
+    text-align: left;
+    padding: 16px 18px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink);
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    font-family: inherit;
+  }
+  .mode-btn:hover {
+    background: var(--surface-low);
+    border-color: rgba(194, 101, 42, 0.45);
+  }
+  .mode-btn.active {
+    background: var(--primary);
+    color: var(--card);
+    border-color: var(--primary);
+  }
+  .mode-title {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 3px;
+  }
+  .mode-desc {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .mode-btn.active .mode-desc {
+    color: rgba(255, 253, 249, 0.88);
+  }
+  .freeze-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 14px 18px;
+    border-radius: var(--radius);
+    background: var(--surface-low);
+    border: 1px solid var(--border);
+  }
+  .freeze-row.is-frozen {
+    background: rgba(140, 60, 60, 0.08);
+    border-color: rgba(140, 60, 60, 0.30);
+  }
+  .freeze-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .freeze-sub {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .btn {
+    padding: 9px 16px;
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--ink);
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .btn:hover {
+    background: var(--surface-low);
+    border-color: rgba(194, 101, 42, 0.45);
+  }
+  .btn-primary {
+    background: var(--primary);
+    color: var(--card);
+    border-color: var(--primary);
+  }
+  .btn-primary:hover {
+    background: var(--primary-hover);
+    border-color: var(--primary-hover);
+  }
+  .btn-rose {
+    background: var(--tertiary);
+    color: var(--card);
+    border-color: var(--tertiary);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+  }
+  .stat {
+    background: var(--surface-low);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 18px;
+  }
+  .stat-label {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .stat-val {
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .stat-sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .toast {
+    margin-top: 16px;
+    font-size: 12.5px;
+    color: var(--muted);
+    min-height: 18px;
+  }
+  .toast.err {
+    color: var(--tertiary);
+    font-weight: 600;
+  }
+  @media (max-width: 720px) {
+    .modes { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header>
+    <div>
+      <div class="eyebrow">S.C.A.A.R. OS &middot; Sahara Control Center</div>
+      <h1>Sun-Baked Simplicity</h1>
+    </div>
+    <div class="pills">
+      <span id="schedPill" class="pill">scar &middot; auto</span>
+      <span id="frozenPill" class="pill frozen" style="display:none">FROZEN</span>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head">
+        <h2>Scheduler Profile</h2>
+        <span id="kernelMeta" class="meta">Linux 6.12 &middot; sched_ext</span>
+      </div>
+      <div class="modes">
+        <button class="mode-btn" data-mode="auto" onclick="setMode('auto')">
+          <span class="mode-title">Auto</span>
+          <span class="mode-desc">Balanced UI &amp; build priority</span>
+        </button>
+        <button class="mode-btn" data-mode="build-max" onclick="setMode('build-max')">
+          <span class="mode-title">Build-Max</span>
+          <span class="mode-desc">2x build slices, pause background tabs</span>
+        </button>
+        <button class="mode-btn" data-mode="battery" onclick="setMode('battery')">
+          <span class="mode-title">Battery</span>
+          <span class="mode-desc">Calm low-wakeup balanced profile</span>
+        </button>
+      </div>
+      <div id="freezeRow" class="freeze-row">
+        <div>
+          <div id="freezeTitle" class="freeze-label">bgbrowser.slice: Active</div>
+          <div class="freeze-sub">Background browser renderers are isolated via cgroups v2.</div>
+        </div>
+        <button id="freezeBtn" class="btn" onclick="toggleFreeze()">Freeze Tabs</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Live Telemetry</h2>
+        <span id="loadMeta" class="meta">Updating every 2s</span>
+      </div>
+      <div class="stats">
+        <div class="stat">
+          <div class="stat-label">Memory</div>
+          <div id="ramVal" class="stat-val">--</div>
+          <div id="ramSub" class="stat-sub">-- MiB total</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">zram0 Swap</div>
+          <div id="zramVal" class="stat-val">--</div>
+          <div id="zramSub" class="stat-sub">-- ratio</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">CPU Load</div>
+          <div id="cpuVal" class="stat-val">--</div>
+          <div id="cpuSub" class="stat-sub">-- cores</div>
+        </div>
+        <div class="stat">
+          <div class="stat-label">Dispatches</div>
+          <div id="dispVal" class="stat-val">--</div>
+          <div id="kickSub" class="stat-sub">-- kicks</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>Quick Launch</h2>
+        <span class="meta">Alt+D Launcher &middot; Alt+Shift+B Build-Max</span>
+      </div>
+      <div class="actions">
+        <button class="btn btn-primary" onclick="launch('terminal')">Terminal</button>
+        <button class="btn" onclick="launch('browser')">Browser</button>
+        <button class="btn" onclick="launch('bench')">Run Benchmark</button>
+        <button class="btn" onclick="launch('help')">Keybindings</button>
+        <button class="btn" onclick="launch('files')">Files</button>
+        <button class="btn" onclick="launch('wifi')">Wi-Fi</button>
+        <button class="btn" onclick="launch('audit')">Security Audit</button>
+      </div>
+      <div id="toast" class="toast"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+  const TOKEN = "__SCAR_TOKEN__";
+  let currentMode = "auto";
+  let currentFrozen = false;
+
+  function fmtCount(n) {
+    if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+    if (n >= 1000) return Math.round(n / 1000) + "k";
+    return String(n);
+  }
+
+  function showToast(msg, isErr) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = isErr ? "toast err" : "toast";
+  }
+
+  function applyStatus(data) {
+    const sched = data.scheduler || {};
+    const stats = data.stats || {};
+    currentMode = sched.mode || "unknown";
+    currentFrozen = Boolean(sched.bg_frozen);
+
+    const pill = document.getElementById("schedPill");
+    pill.textContent = currentMode === "build-max"
+      ? "SCAR \u2022 BUILD-MAX"
+      : `${sched.ops || "scar"} \u00b7 ${currentMode}`;
+    pill.className = currentMode === "build-max" ? "pill build-max" : "pill";
+
+    document.getElementById("frozenPill").style.display = currentFrozen ? "inline-flex" : "none";
+    document.getElementById("kernelMeta").textContent =
+      `${data.kernel || "Linux 6.12"} \u00b7 ${sched.state || "unavailable"}`;
+
+    document.querySelectorAll(".mode-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.mode === currentMode);
+    });
+
+    const fRow = document.getElementById("freezeRow");
+    const fTitle = document.getElementById("freezeTitle");
+    const fBtn = document.getElementById("freezeBtn");
+    fRow.className = currentFrozen ? "freeze-row is-frozen" : "freeze-row";
+    fTitle.textContent = currentFrozen
+      ? "bgbrowser.slice: Frozen (0% CPU)"
+      : "bgbrowser.slice: Active";
+    fBtn.textContent = currentFrozen ? "Restore Tabs" : "Freeze Tabs";
+    fBtn.className = currentFrozen ? "btn btn-rose" : "btn";
+
+    document.getElementById("ramVal").textContent = `${data.ram_used_mib} MiB`;
+    document.getElementById("ramSub").textContent = `${data.ram_total_mib} MiB total`;
+    document.getElementById("zramVal").textContent = `${data.zram_orig_mib} MiB`;
+    document.getElementById("zramSub").textContent = `${data.zram_ratio}x zstd ratio`;
+    document.getElementById("cpuVal").textContent = `${data.load_1m}`;
+    document.getElementById("cpuSub").textContent = `1m load (${data.cpus} cores)`;
+    document.getElementById("dispVal").textContent = fmtCount(stats.dispatch_total || 0);
+    document.getElementById("kickSub").textContent = `${fmtCount(stats.preempt_kicks || 0)} kicks`;
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("/api/status", { headers: { "X-Scar-Token": TOKEN } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      applyStatus(await res.json());
+    } catch (err) {
+      showToast(`Status unavailable: ${err.message}`, true);
+    }
+  }
+
+  async function setMode(mode) {
+    try {
+      const res = await fetch("/api/mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Scar-Token": TOKEN },
+        body: JSON.stringify({ mode }),
+      });
+      const body = await res.json();
+      if (body.status) applyStatus(body.status);
+      if (!res.ok) throw new Error(body.error || "Mode change failed");
+      showToast(`Scheduler switched to ${mode}.`, false);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  function toggleFreeze() {
+    setMode(currentFrozen ? "auto" : "build-max");
+  }
+
+  async function launch(action) {
+    try {
+      const res = await fetch("/api/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Scar-Token": TOKEN },
+        body: JSON.stringify({ action }),
+      });
+      if (!res.ok) throw new Error(`Launch failed (${res.status})`);
+      showToast(`Opened ${action}.`, false);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
+  refresh();
+  setInterval(refresh, 2000);
+</script>
+</body>
+</html>

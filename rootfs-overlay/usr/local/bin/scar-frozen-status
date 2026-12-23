@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+val="$(cat /sys/fs/cgroup/bgbrowser.slice/cgroup.freeze 2>/dev/null || printf '0')"
+case "$val" in
+  1*)
+    printf '{"text":"FROZEN","tooltip":"bgbrowser.slice frozen (0%% CPU) — click to restore","class":"frozen"}\n'
+    ;;
+  *)
+    printf '{"text":"","tooltip":"","class":"hidden"}\n'
+    ;;
+esac
