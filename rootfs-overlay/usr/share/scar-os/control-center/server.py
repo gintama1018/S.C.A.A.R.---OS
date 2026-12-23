@@ -172,7 +172,7 @@ def refresh_waybar() -> None:
         check=False,
     )
     subprocess.run(
-        ["pkill", "-RTMIN+9", "waybar"],
+        ["pkill", "-x", "-RTMIN+9", "waybar"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         check=False,

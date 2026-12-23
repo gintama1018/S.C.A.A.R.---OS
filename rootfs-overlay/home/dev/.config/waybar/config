@@ -39,9 +39,9 @@
     "signal": 8,
     "interval": 30,
     "on-click": "pavucontrol",
-    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && pkill -RTMIN+8 waybar",
-    "on-scroll-up": "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ && pkill -RTMIN+8 waybar",
-    "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && pkill -RTMIN+8 waybar"
+    "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && pkill -x -RTMIN+8 waybar",
+    "on-scroll-up": "wpctl set-volume -l 1.5 @DEFAULT_AUDIO_SINK@ 5%+ && pkill -x -RTMIN+8 waybar",
+    "on-scroll-down": "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%- && pkill -x -RTMIN+8 waybar"
   },
   "network": {
     "format-wifi": "WiFi {essid}",

@@ -19,7 +19,65 @@ if command -v pipewire-pulse >/dev/null 2>&1; then
   pipewire-pulse >>"$LOG" 2>&1 &
 fi
 
+# Refresh Waybar's volume module only after PipeWire exposes a sink AND Waybar
+# has blocked/caught SIGRTMIN+8; otherwise the default RT signal action kills Waybar.
+signal_handled() {
+  _pid="$1"
+  _sig="$2"
+  [ -r "/proc/$_pid/status" ] || return 1
+  _nibble_from_right=$(( (_sig - 1) / 4 + 1 ))
+  _bit=$(( (_sig - 1) % 4 ))
+  awk -v n="$_nibble_from_right" -v b="$_bit" '
+    $1 == "SigBlk:" || $1 == "SigCgt:" {
+      h = tolower($2)
+      len = length(h)
+      if (n <= len) {
+        c = substr(h, len - n + 1, 1)
+        v = index("0123456789abcdef", c) - 1
+        if (v >= 0 && int(v / (2 ^ b)) % 2 == 1) ok = 1
+      }
+    }
+    END { exit(ok ? 0 : 1) }
+  ' "/proc/$_pid/status" 2>/dev/null
+}
+
 (
-  sleep 1.5
-  pkill -RTMIN+8 waybar 2>/dev/null || true
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if wpctl get-volume @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1; then
+      break
+    fi
+    sleep 0.5
+    i=$((i + 1))
+  done
+
+  if command -v python3 >/dev/null 2>&1; then
+    sig_num="$(python3 -c 'import signal; print(signal.SIGRTMIN + 8)' 2>/dev/null || printf '')"
+  else
+    sig_num=""
+  fi
+  if [ -z "$sig_num" ] && [ -x /usr/bin/kill ]; then
+    sig_num="$(/usr/bin/kill -l RTMIN+8 2>/dev/null || printf '')"
+  fi
+  case "$sig_num" in
+    ''|*[!0-9]*) sig_num=42 ;;
+  esac
+
+  sent=0
+  uid="$(id -u)"
+  j=0
+  while [ "$j" -lt 20 ]; do
+    wpid="$(pgrep -u "$uid" -x waybar 2>/dev/null | sed -n '1p' || true)"
+    if [ -n "$wpid" ] && signal_handled "$wpid" "$sig_num"; then
+      kill "-$sig_num" "$wpid" 2>/dev/null || true
+      printf '[scar-audio] Sent signal %s (RTMIN+8) to waybar pid=%s\n' "$sig_num" "$wpid" >>"$LOG"
+      sent=1
+      break
+    fi
+    sleep 0.5
+    j=$((j + 1))
+  done
+  if [ "$sent" -eq 0 ]; then
+    printf '[scar-audio] Skipped RTMIN+8 refresh (waybar not ready with signal %s)\n' "$sig_num" >>"$LOG"
+  fi
 ) >/dev/null 2>&1 &
